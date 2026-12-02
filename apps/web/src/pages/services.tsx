@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { formatDateTime, LatencyChart, percent, SeverityBadge, StatusChip, timeAgo, usePolling } from '../components/status';
+import { formatDateTime, LatencyChart, MaintenanceChip, percent, SeverityBadge, StatusChip, timeAgo, usePolling } from '../components/status';
 import { Field, Notice, ProblemNotice, useSubmit } from '../components/ui';
 import { api, ApiError, MonitorType } from '../lib/api';
 import { useOrg } from './shell';
@@ -53,7 +53,7 @@ export function ServicesPage() {
                     <Link to={`/o/${org.id}/services/${m.id}`}>{m.name}</Link>
                     <div className="muted small">{TYPE_LABEL[m.type]} · {m.target}</div>
                   </td>
-                  <td data-label="Status"><StatusChip status={m.status} /></td>
+                  <td data-label="Status"><StatusChip status={m.status} />{m.inMaintenance && <> <MaintenanceChip /></>}</td>
                   <td data-label="Last check">{timeAgo(m.lastCheckedAt)}</td>
                   <td data-label="Response" className="num tnum">{m.lastLatencyMs !== null && m.lastOutcome === 'up' ? `${m.lastLatencyMs} ms` : '—'}</td>
                   <td data-label="Checks passed (24 h)" className="num tnum">{percent(m.checksPassed24h)}</td>
@@ -77,6 +77,8 @@ export function NewServicePage() {
   const [criticality, setCriticality] = useState<'critical' | 'standard' | 'low'>('standard');
   const [keyword, setKeyword] = useState('');
   const [attested, setAttested] = useState(false);
+  const [request, setRequest] = useState<ApiRequestState>(apiStateFrom(undefined));
+  const [secrets, setSecrets] = useState<HeaderRow[]>([]);
 
   const urlTarget = type === 'http' || type === 'api';
   const { submit, pending, error } = useSubmit(
@@ -88,7 +90,10 @@ export function NewServicePage() {
         intervalSeconds,
         criticality,
         authorisationAttested: attested,
-        config: urlTarget && keyword ? { keyword } : undefined,
+        config: type === 'api'
+          ? { ...apiConfigFrom(request, false), ...(keyword ? { keyword } : {}) }
+          : urlTarget && keyword ? { keyword } : undefined,
+        ...(type === 'api' ? { secretHeaders: secrets.filter((s) => s.name.trim()).map((s) => ({ name: s.name.trim(), value: s.value })) } : {}),
       }),
     (monitor) => navigate(`/o/${org.id}/services/${monitor.id}`),
   );
@@ -104,7 +109,7 @@ export function NewServicePage() {
         </div>
       </div>
       <form className="panel form form--wide" onSubmit={submit} noValidate>
-        {error && error.code !== 'validation' && error.code !== 'target-rejected' && <ProblemNotice error={error} />}
+        {error && error.code !== 'validation' && error.code !== 'target-rejected' && error.code !== 'domain-not-verified' && <ProblemNotice error={error} />}
         <fieldset className="choice">
           <legend>What do you want to monitor?</legend>
           {(Object.keys(TYPE_LABEL) as MonitorType[]).map((t) => (
@@ -126,6 +131,13 @@ export function NewServicePage() {
         />
         {urlTarget && (
           <Field label="Text the page must contain (optional)" value={keyword} onChange={(e) => setKeyword(e.target.value)} hint="Catches pages that return 200 but show an error." error={error?.fieldError('config.keyword')} />
+        )}
+        {type === 'api' && (
+          <>
+            <ApiRequestFields state={request} onChange={setRequest} error={error} />
+            <HeaderRows legend="Secret headers" rows={secrets} onChange={setSecrets} secret error={firstError(error, 'secretHeaders')}
+              hint="For API keys and tokens. Stored encrypted, never shown again, and never written to logs or the audit trail." />
+          </>
         )}
         <div className="field">
           <label htmlFor="interval">Check frequency</label>
@@ -216,6 +228,7 @@ export function ServiceDetailPage() {
       <section className="panel status-panel">
         <StatusChip status={data.status} />
         <div>
+          {data.inMaintenance && <p className="small"><MaintenanceChip /> A maintenance window is active: checks still run, but failures don't open incidents or send alerts.</p>}
           <strong>{data.lastMessage ?? 'Waiting for the first check to run.'}</strong>
           <div className="muted small">Last checked {timeAgo(data.lastCheckedAt)}{data.openIncidentId && <> · <Link to={`/o/${org.id}/incidents/${data.openIncidentId}`}>View open incident</Link></>}</div>
         </div>
@@ -298,14 +311,25 @@ function EditServiceForm({ monitor, onDone }: { monitor: Awaited<ReturnType<type
   const [timeoutSeconds, setTimeoutSeconds] = useState(String(Number(config.timeoutMs ?? 10000) / 1000));
   const [warnDays, setWarnDays] = useState(String(config.warnDays ?? 14));
   const [expectedValue, setExpectedValue] = useState(typeof config.expectedValue === 'string' ? config.expectedValue : '');
+  const [request, setRequest] = useState<ApiRequestState>(apiStateFrom(config));
+  const [secretMode, setSecretMode] = useState<'keep' | 'replace'>('keep');
+  const [secrets, setSecrets] = useState<HeaderRow[]>([]);
 
   const nextConfig = (): Record<string, unknown> => {
-    if (urlTarget) return { keyword: keyword.trim() ? keyword.trim() : null, timeoutMs: Math.round(Number(timeoutSeconds) * 1000) };
+    if (urlTarget) {
+      const base = { keyword: keyword.trim() ? keyword.trim() : null, timeoutMs: Math.round(Number(timeoutSeconds) * 1000) };
+      return monitor.type === 'api' ? { ...base, ...apiConfigFrom(request, true) } : base;
+    }
     if (monitor.type === 'ssl') return { warnDays: Number(warnDays) };
     return { expectedValue: expectedValue.trim() ? expectedValue.trim() : null };
   };
   const { submit, pending, error } = useSubmit(
-    () => api.updateMonitor(org.id, monitor.id, { name, intervalSeconds, criticality, config: nextConfig() }),
+    () => api.updateMonitor(org.id, monitor.id, {
+      name, intervalSeconds, criticality, config: nextConfig(),
+      ...(monitor.type === 'api' && secretMode === 'replace'
+        ? { secretHeaders: secrets.filter((s) => s.name.trim()).map((s) => ({ name: s.name.trim(), value: s.value })) }
+        : {}),
+    }),
     onDone,
   );
 
@@ -319,13 +343,41 @@ function EditServiceForm({ monitor, onDone }: { monitor: Awaited<ReturnType<type
         </div>
       </div>
       <form className="panel form form--wide" onSubmit={submit} noValidate>
-        {error && error.code !== 'validation' && <ProblemNotice error={error} />}
+        {error && error.code !== 'validation' && error.code !== 'domain-not-verified' && <ProblemNotice error={error} />}
         <Notice kind="info">The address and check type can't change: that would make it a different service and mix its history. Add a new service instead.</Notice>
         <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} error={error?.fieldError('name')} />
         {urlTarget && (
           <>
             <Field label="Text the page must contain (optional)" value={keyword} onChange={(e) => setKeyword(e.target.value)} error={error?.fieldError('config.keyword')} />
             <Field label="Timeout (seconds)" type="number" min={1} max={30} value={timeoutSeconds} onChange={(e) => setTimeoutSeconds(e.target.value)} hint="Between 1 and 30 seconds." error={error?.fieldError('config.timeoutMs')} />
+          </>
+        )}
+        {monitor.type === 'api' && (
+          <>
+            <ApiRequestFields state={request} onChange={setRequest} error={error} />
+            <fieldset className="header-rows">
+              <legend>Secret headers</legend>
+              {secretMode === 'keep' ? (
+                <>
+                  <p className="hint">
+                    {monitor.secretHeaderNames.length
+                      ? <>Stored encrypted: {monitor.secretHeaderNames.map((n, i) => <span key={n}>{i > 0 && ', '}<code>{n}</code></span>)}. Values are never shown.</>
+                      : 'None set.'}
+                  </p>
+                  <div className="actions">
+                    <button type="button" className="button button--secondary button--small" onClick={() => { setSecretMode('replace'); setSecrets(monitor.secretHeaderNames.map((name) => ({ name, value: '' }))); }}>
+                      {monitor.secretHeaderNames.length ? 'Replace secret headers' : 'Add secret headers'}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <HeaderRows legend="New secret headers" rows={secrets} onChange={setSecrets} secret error={firstError(error, 'secretHeaders')}
+                    hint="Saving replaces every stored secret header with this list. Re-enter each value; leave the list empty to remove them all." />
+                  <button type="button" className="button button--secondary button--small" onClick={() => { setSecretMode('keep'); setSecrets([]); }}>Keep the current secret headers</button>
+                </>
+              )}
+            </fieldset>
           </>
         )}
         {monitor.type === 'ssl' && (
@@ -356,3 +408,104 @@ function EditServiceForm({ monitor, onDone }: { monitor: Awaited<ReturnType<type
     </>
   );
 }
+
+/* ---- API request settings (method, headers, body, secret headers) ---- */
+
+type HeaderRow = { name: string; value: string };
+const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+
+export interface ApiRequestState {
+  method: string;
+  headers: HeaderRow[];
+  body: string;
+  bodyContentType: string;
+}
+
+export function apiStateFrom(config: Record<string, unknown> | undefined): ApiRequestState {
+  const headers = (config?.headers ?? {}) as Record<string, string>;
+  return {
+    method: typeof config?.method === 'string' ? config.method : 'GET',
+    headers: Object.entries(headers).map(([name, value]) => ({ name, value })),
+    body: typeof config?.body === 'string' ? config.body : '',
+    bodyContentType: typeof config?.bodyContentType === 'string' ? config.bodyContentType : 'application/json',
+  };
+}
+
+/** Config keys for an API monitor; `forUpdate` sends null to clear a removed body. */
+export function apiConfigFrom(s: ApiRequestState, forUpdate: boolean): Record<string, unknown> {
+  const headers = Object.fromEntries(s.headers.filter((h) => h.name.trim()).map((h) => [h.name.trim(), h.value]));
+  const hasBody = BODY_METHODS.has(s.method) && s.body.length > 0;
+  return {
+    method: s.method,
+    headers,
+    ...(hasBody ? { body: s.body, bodyContentType: s.bodyContentType.trim() || 'application/json' } : forUpdate ? { body: null } : {}),
+  };
+}
+
+function HeaderRows({ legend, rows, onChange, secret, error, hint }: { legend: string; rows: HeaderRow[]; onChange: (rows: HeaderRow[]) => void; secret?: boolean; error?: string; hint?: string }) {
+  const max = secret ? 10 : 20;
+  return (
+    <fieldset className="header-rows">
+      <legend>{legend}</legend>
+      {hint && <p className="hint">{hint}</p>}
+      {rows.map((row, i) => (
+        <div className="header-rows__row" key={i}>
+          <input aria-label={`${legend} ${i + 1} name`} placeholder="Header name" value={row.name} autoComplete="off" spellCheck={false}
+            onChange={(e) => onChange(rows.map((r, j) => (j === i ? { ...r, name: e.target.value } : r)))} />
+          <input aria-label={`${legend} ${i + 1} value`} placeholder={secret ? 'Secret value' : 'Value'} value={row.value} autoComplete="off" spellCheck={false}
+            type={secret ? 'password' : 'text'}
+            onChange={(e) => onChange(rows.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)))} />
+          <button type="button" className="button button--secondary button--small" aria-label={`Remove ${legend.toLowerCase()} ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}>Remove</button>
+        </div>
+      ))}
+      {rows.length < max && (
+        <button type="button" className="button button--secondary button--small" onClick={() => onChange([...rows, { name: '', value: '' }])}>
+          {secret ? 'Add secret header' : 'Add header'}
+        </button>
+      )}
+      {error && <span className="error">{error}</span>}
+    </fieldset>
+  );
+}
+
+function firstError(error: ApiError | undefined, prefix: string): string | undefined {
+  return error?.fieldErrors.find((f) => f.field === prefix || f.field.startsWith(`${prefix}.`))?.message;
+}
+
+export function ApiRequestFields({ state, onChange, error }: { state: ApiRequestState; onChange: (s: ApiRequestState) => void; error?: ApiError }) {
+  const set = (patch: Partial<ApiRequestState>) => onChange({ ...state, ...patch });
+  return (
+    <>
+      <div className="field">
+        <label htmlFor="api-method">Request method</label>
+        <select id="api-method" value={state.method} onChange={(e) => set({ method: e.target.value })}>
+          {METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <span className="hint">
+          {BODY_METHODS.has(state.method) || state.method === 'DELETE'
+            ? `${state.method} changes data, so it can only be sent to a domain verified under Settings → Domains. Redirects are not followed.`
+            : 'Read-only methods work with any public address.'}
+        </span>
+        {(error?.fieldError('config.method') || (error?.code === 'domain-not-verified' ? error.detail : undefined)) && (
+          <span className="error">{error?.code === 'domain-not-verified' ? error.detail : error?.fieldError('config.method')}</span>
+        )}
+      </div>
+      <HeaderRows legend="Headers" rows={state.headers} onChange={(headers) => set({ headers })} error={firstError(error, 'config.headers')}
+        hint="Sent as plain text and visible to everyone in your organisation. Put tokens and keys under secret headers." />
+      {BODY_METHODS.has(state.method) && (
+        <>
+          <div className="field">
+            <label htmlFor="api-body">Request body (optional)</label>
+            <textarea id="api-body" rows={5} value={state.body} spellCheck={false} className="mono" onChange={(e) => set({ body: e.target.value })} />
+            <span className="hint">Up to 16 KB. Sent exactly as written.</span>
+            {error?.fieldError('config.body') && <span className="error">{error.fieldError('config.body')}</span>}
+          </div>
+          <Field label="Body content type" value={state.bodyContentType} onChange={(e) => set({ bodyContentType: e.target.value })} error={error?.fieldError('config.bodyContentType')} />
+        </>
+      )}
+    </>
+  );
+}
+
+export { HeaderRows };

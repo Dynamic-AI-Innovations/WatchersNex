@@ -26,6 +26,7 @@ import { PreviewPage, SHOW_PREVIEW_MODULES } from './pages/preview';
 import { ReportsPage } from './pages/reports';
 import { AlertsSettings, AuditLogSettings, GeneralSettings, MembersSettings, PlanSettings, SettingsLayout } from './pages/settings';
 import { OrgShell } from './pages/shell';
+import { DomainsSettings, MaintenanceSettings, PublicStatusPage, StatusPagesSettings } from './pages/operations';
 import { CreateOrganisationPage } from './pages/workspace';
 
 /** Pages that need a session; others are reachable signed out. */
@@ -88,6 +89,9 @@ createRoot(document.getElementById('root')!).render(
               <Route index element={<GeneralSettings />} />
               <Route path="members" element={<MembersSettings />} />
               <Route path="alerts" element={<AlertsSettings />} />
+              <Route path="domains" element={<DomainsSettings />} />
+              <Route path="maintenance" element={<MaintenanceSettings />} />
+              <Route path="status-pages" element={<StatusPagesSettings />} />
               <Route path="plan" element={<PlanSettings />} />
               <Route path="audit" element={<AuditLogSettings />} />
             </Route>
@@ -102,6 +106,7 @@ createRoot(document.getElementById('root')!).render(
             )}
           </Route>
           <Route path="/invite" element={<InvitePage />} />
+          <Route path="/status/:slug" element={<PublicStatusPage />} />
           <Route path="/" element={<RequireSession><Home /></RequireSession>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

@@ -416,3 +416,45 @@ a:hover { text-decoration: underline; }
 @media (max-width: 480px) { .codes { grid-template-columns: 1fr; } }
 
 .incident-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 260px)); gap: var(--space-4); }
+
+/* ---- Operations: domains, maintenance, status pages, API request fields ---- */
+.chip--info { color: var(--accent-ink); background: #e8f7fa; border-color: #b9e3ec; }
+.add-row { display: grid; grid-template-columns: 1fr auto; gap: var(--space-3); align-items: end; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
+.header-rows { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-2); justify-items: start; }
+.header-rows legend { font-weight: 600; margin-bottom: var(--space-1); padding: 0; }
+.header-rows .hint { margin: 0; color: var(--text-secondary); font-size: 13px; }
+.header-rows__row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: var(--space-2); width: 100%; align-items: center; }
+.header-rows__row input { min-width: 0; }
+.copy { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; flex-wrap: wrap; }
+.copy__text { overflow-wrap: anywhere; word-break: break-all; }
+.dns-record { margin: var(--space-3) 0; }
+.danger-zone { border-color: #f3c4c4; }
+.danger-zone h2 { color: var(--critical-ink); }
+
+.public-status { max-width: 880px; margin: 0 auto; padding: var(--space-8) var(--space-4) var(--space-12); display: grid; gap: var(--space-4); }
+.public-status__head h1 { margin: 0 0 var(--space-1); }
+.public-status__head p { margin: 0; }
+.public-status__banner { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); flex-wrap: wrap; border-left: 4px solid; }
+.public-status__banner strong { font-size: 18px; }
+.public-status__banner.tone--good { border-left-color: var(--success-ink); }
+.public-status__banner.tone--warn { border-left-color: var(--warning-ink); }
+.public-status__banner.tone--critical { border-left-color: var(--critical-ink); }
+.public-status__banner.tone--info { border-left-color: var(--accent-ink); }
+.public-status__banner.tone--unknown { border-left-color: var(--border); }
+.public-status__foot { text-align: center; }
+.public-services { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-6); }
+.public-services__head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }
+.uptime-bars { display: grid; grid-template-columns: repeat(30, 1fr); gap: 2px; height: 32px; }
+.uptime-bars__day { border-radius: 2px; background: var(--border); }
+.uptime-bars__day.tone--good { background: #16a34a; }
+.uptime-bars__day.tone--warn { background: #f59e0b; }
+.uptime-bars__day.tone--critical { background: #dc2626; }
+.uptime-bars__legend { display: flex; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-1); }
+
+@media (max-width: 768px) {
+  .two-col, .add-row { grid-template-columns: 1fr; }
+  .header-rows__row { grid-template-columns: 1fr; padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
+  .uptime-bars { gap: 1px; height: 28px; }
+  .public-status { padding-top: var(--space-6); }
+}

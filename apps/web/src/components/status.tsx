@@ -29,6 +29,15 @@ export function StatusChip({ status }: { status: MonitorStatus }) {
   );
 }
 
+export function MaintenanceChip() {
+  return (
+    <span className="chip chip--info">
+      <Icon path="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" />
+      Maintenance
+    </span>
+  );
+}
+
 const SEVERITY: Record<Severity, { label: string; tone: string }> = {
   sev1: { label: 'SEV1 Critical', tone: 'critical' },
   sev2: { label: 'SEV2 Major', tone: 'warn' },

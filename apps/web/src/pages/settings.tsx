@@ -4,6 +4,7 @@ import { formatDateTime, SeverityBadge, usePolling } from '../components/status'
 import { Field, Notice, ProblemNotice, useSubmit } from '../components/ui';
 import { AlertPolicy, AlertPolicyInput, api, ApiError, Member, Role, Severity } from '../lib/api';
 import { useSession } from '../lib/session';
+import { DeleteOrganisation } from './operations';
 import { useOrg } from './shell';
 
 const ROLE_HELP: Record<Role, string> = {
@@ -20,6 +21,9 @@ export function SettingsLayout() {
     { to: '', label: 'General', show: true },
     { to: 'members', label: 'Members', show: true },
     { to: 'alerts', label: 'Alerts', show: true },
+    { to: 'maintenance', label: 'Maintenance', show: true },
+    { to: 'status-pages', label: 'Status pages', show: true },
+    { to: 'domains', label: 'Domains', show: true },
     { to: 'plan', label: 'Plan & usage', show: true },
     { to: 'audit', label: 'Audit log', show: canManage },
   ];
@@ -53,6 +57,7 @@ export function GeneralSettings() {
   const { submit, pending, error } = useSubmit(() => api.updateOrg(org.id, { name, timezone }), () => setSaved(true));
 
   return (
+    <>
     <section className="panel form form--wide">
       <h2>Organisation</h2>
       {!isOwner && <Notice kind="info">Only an owner can change these details.</Notice>}
@@ -77,6 +82,8 @@ export function GeneralSettings() {
         {isOwner && <div className="actions"><button className="button button--primary" disabled={pending}>{pending ? 'Saving…' : 'Save changes'}</button></div>}
       </form>
     </section>
+    <DeleteOrganisation />
+    </>
   );
 }
 
@@ -363,6 +370,17 @@ function describeAudit(e: { action: string; metadata: Record<string, unknown> })
     case 'alert_policy.create': return `Created alert rule "${String(m.name ?? '')}"`;
     case 'alert_policy.update': return `Changed alert rule "${String(m.name ?? '')}"`;
     case 'alert_policy.delete': return 'Deleted an alert rule';
+    case 'incident.assign': return 'Assigned an incident';
+    case 'incident.severity': return `Changed incident severity to ${String(m.to ?? '').toUpperCase()}`;
+    case 'domain.add': return `Added domain ${String(m.domain ?? '')}`;
+    case 'domain.verify': return `Verified domain ${String(m.domain ?? '')}`;
+    case 'domain.remove': return `Removed domain ${String(m.domain ?? '')}`;
+    case 'maintenance.create': return `Scheduled maintenance "${String(m.name ?? '')}"`;
+    case 'maintenance.cancel': return 'Cancelled a maintenance window';
+    case 'maintenance.end': return 'Ended a maintenance window early';
+    case 'status_page.create': return `Created status page /status/${String(m.slug ?? '')}`;
+    case 'status_page.update': return `${m.published ? 'Updated' : 'Updated (draft)'} status page /status/${String(m.slug ?? '')}`;
+    case 'status_page.delete': return `Deleted status page /status/${String(m.slug ?? '')}`;
     default: return e.action;
   }
 }

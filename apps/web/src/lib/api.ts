@@ -119,6 +119,8 @@ export interface Monitor {
   lastMessage: string | null;
   openIncidentId: string | null;
   checksPassed24h?: number | null;
+  secretHeaderNames: string[];
+  inMaintenance: boolean;
 }
 
 export interface MonitorDetail extends Monitor {
@@ -172,6 +174,46 @@ export interface Overview {
   needsAttention: Monitor[];
 }
 
+export interface Domain {
+  id: string;
+  domain: string;
+  verified: boolean;
+  verifiedAt: string | null;
+  lastCheckedAt: string | null;
+  record: { type: 'TXT'; name: string; value: string };
+}
+
+export interface MaintenanceWindow {
+  id: string;
+  name: string;
+  startsAt: string;
+  endsAt: string;
+  monitorIds: string[];
+  allServices: boolean;
+  state: 'upcoming' | 'active' | 'ended' | 'cancelled';
+}
+
+export interface StatusPage {
+  id: string;
+  slug: string;
+  title: string;
+  description: string | null;
+  monitorIds: string[];
+  published: boolean;
+  updatedAt: string;
+}
+export type StatusPageInput = Omit<StatusPage, 'id' | 'updatedAt'>;
+
+export type PublicStatus = 'operational' | 'degraded' | 'outage' | 'maintenance' | 'unknown';
+export interface PublicStatusView {
+  title: string;
+  description: string | null;
+  overall: PublicStatus;
+  services: Array<{ name: string; status: PublicStatus; days: Array<{ date: string; availability: number | null }> }>;
+  activeIncidents: Array<{ service: string; startedAt: string; acknowledged: boolean }>;
+  generatedAt: string;
+}
+
 export interface CreateMonitorInput {
   type: MonitorType;
   name: string;
@@ -180,6 +222,7 @@ export interface CreateMonitorInput {
   criticality: 'critical' | 'standard' | 'low';
   config?: Record<string, unknown>;
   authorisationAttested: boolean;
+  secretHeaders?: Array<{ name: string; value: string }>;
 }
 
 export type Role = 'owner' | 'admin' | 'operator' | 'viewer';
@@ -263,7 +306,7 @@ export const api = {
   monitors: (orgId: string) => request<{ items: Monitor[] }>('GET', `/orgs/${orgId}/monitors`),
   monitor: (orgId: string, id: string) => request<MonitorDetail>('GET', `/orgs/${orgId}/monitors/${id}`),
   createMonitor: (orgId: string, input: CreateMonitorInput) => request<Monitor>('POST', `/orgs/${orgId}/monitors`, input),
-  updateMonitor: (orgId: string, id: string, input: { name?: string; intervalSeconds?: number; criticality?: string; config?: Record<string, unknown> }) =>
+  updateMonitor: (orgId: string, id: string, input: { name?: string; intervalSeconds?: number; criticality?: string; config?: Record<string, unknown>; secretHeaders?: Array<{ name: string; value: string }> }) =>
     request<Monitor>('PATCH', `/orgs/${orgId}/monitors/${id}`, input),
   pauseMonitor: (orgId: string, id: string) => request<Monitor>('POST', `/orgs/${orgId}/monitors/${id}/pause`),
   resumeMonitor: (orgId: string, id: string) => request<Monitor>('POST', `/orgs/${orgId}/monitors/${id}/resume`),
@@ -292,6 +335,19 @@ export const api = {
   availabilityCsvUrl: (orgId: string, from: string, to: string) => `/api/v1/orgs/${orgId}/reports/availability.csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
   updateProfile: (name: string) => request<{ user: User }>('PATCH', '/me', { name }),
   changePassword: (currentPassword: string, newPassword: string) => request<void>('POST', '/me/password', { currentPassword, newPassword }),
+  domains: (orgId: string) => request<{ items: Domain[] }>('GET', `/orgs/${orgId}/domains`),
+  addDomain: (orgId: string, domain: string) => request<Domain>('POST', `/orgs/${orgId}/domains`, { domain }),
+  verifyDomain: (orgId: string, id: string) => request<Domain>('POST', `/orgs/${orgId}/domains/${id}/verify`),
+  removeDomain: (orgId: string, id: string) => request<void>('DELETE', `/orgs/${orgId}/domains/${id}`),
+  maintenanceWindows: (orgId: string) => request<{ items: MaintenanceWindow[] }>('GET', `/orgs/${orgId}/maintenance-windows`),
+  createMaintenance: (orgId: string, input: { name: string; startsAt: string; endsAt: string; monitorIds: string[] }) => request<MaintenanceWindow>('POST', `/orgs/${orgId}/maintenance-windows`, input),
+  cancelMaintenance: (orgId: string, id: string) => request<MaintenanceWindow>('POST', `/orgs/${orgId}/maintenance-windows/${id}/cancel`),
+  statusPages: (orgId: string) => request<{ items: StatusPage[] }>('GET', `/orgs/${orgId}/status-pages`),
+  createStatusPage: (orgId: string, input: StatusPageInput) => request<StatusPage>('POST', `/orgs/${orgId}/status-pages`, input),
+  updateStatusPage: (orgId: string, id: string, input: StatusPageInput) => request<StatusPage>('PUT', `/orgs/${orgId}/status-pages/${id}`, input),
+  deleteStatusPage: (orgId: string, id: string) => request<void>('DELETE', `/orgs/${orgId}/status-pages/${id}`),
+  deleteOrg: (orgId: string, confirmName: string) => request<void>('DELETE', `/orgs/${orgId}`, { confirmName }),
+  publicStatus: (slug: string) => request<PublicStatusView>('GET', `/public/status/${encodeURIComponent(slug)}`),
   invitationPreview: (token: string) => request<{ organisationName: string; role: Role; email: string; expiresAt: string }>('GET', `/invitations/preview?token=${encodeURIComponent(token)}`),
   acceptInvitation: (token: string) => request<{ organisationId: string }>('POST', '/invitations/accept', { token }),
 };
