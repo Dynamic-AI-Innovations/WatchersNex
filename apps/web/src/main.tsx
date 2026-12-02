@@ -24,6 +24,8 @@ import { OverviewPage } from './pages/overview';
 import { EditServicePage, NewServicePage, ServiceDetailPage, ServicesPage } from './pages/services';
 import { PreviewPage, SHOW_PREVIEW_MODULES } from './pages/preview';
 import { ReportsPage } from './pages/reports';
+import { DependenciesPage, SlosPage } from './pages/reliability';
+import { IntegrationsPage } from './pages/integrations';
 import { AlertsSettings, AuditLogSettings, GeneralSettings, MembersSettings, PlanSettings, SettingsLayout } from './pages/settings';
 import { OrgShell } from './pages/shell';
 import { DomainsSettings, MaintenanceSettings, PublicStatusPage, StatusPagesSettings } from './pages/operations';
@@ -84,6 +86,9 @@ createRoot(document.getElementById('root')!).render(
             <Route path="incidents" element={<IncidentsPage />} />
             <Route path="incidents/:incidentId" element={<IncidentDetailPage />} />
             <Route path="reports" element={<ReportsPage />} />
+            <Route path="dependencies" element={<DependenciesPage />} />
+            <Route path="slos" element={<SlosPage />} />
+            <Route path="integrations" element={<IntegrationsPage />} />
             <Route path="account" element={<AccountPage />} />
             <Route path="settings" element={<SettingsLayout />}>
               <Route index element={<GeneralSettings />} />
@@ -98,10 +103,7 @@ createRoot(document.getElementById('root')!).render(
             {SHOW_PREVIEW_MODULES && (
               <>
                 <Route path="observability" element={<PreviewPage module="observability" />} />
-                <Route path="dependencies" element={<PreviewPage module="dependencies" />} />
-                <Route path="slos" element={<PreviewPage module="slos" />} />
                 <Route path="automation" element={<PreviewPage module="automation" />} />
-                <Route path="integrations" element={<PreviewPage module="integrations" />} />
               </>
             )}
           </Route>

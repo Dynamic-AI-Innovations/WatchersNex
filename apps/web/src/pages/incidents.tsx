@@ -80,7 +80,14 @@ const EVENT_LABEL: Record<string, string> = {
 function describe(event: IncidentDetail['timeline'][number]): string {
   const d = event.details as Record<string, unknown>;
   if (event.type === 'opened') return `${String(d.message ?? '')} Confirmed from ${String(d.region ?? 'the probe region')}.`;
-  if (event.type === 'notified') return `Email to ${String(d.recipients ?? 0)} owner(s) and admin(s) (${d.event === 'resolved' ? 'recovery' : 'outage'}).`;
+  if (event.type === 'notified') {
+    const kind = d.event === 'resolved' ? 'recovery' : 'outage';
+    if (d.channel && d.channel !== 'email') {
+      const where = d.channel === 'slack' ? 'Slack' : d.channel === 'teams' ? 'Microsoft Teams' : 'Webhook';
+      return `${where} “${String(d.name ?? '')}” (${kind}): ${d.ok ? 'delivered' : `not delivered. ${String(d.detail ?? '')}`}`;
+    }
+    return `Email to ${String(d.recipients ?? 0)} recipient(s) (${kind}).`;
+  }
   if (event.type === 'note') return String(d.text ?? '');
   if (event.type === 'assigned') return d.assigneeName ? `Assigned to ${String(d.assigneeName)}.` : 'Unassigned.';
   if (event.type === 'severity_changed') return `${String(d.from ?? '').toUpperCase()} to ${String(d.to ?? '').toUpperCase()}.`;

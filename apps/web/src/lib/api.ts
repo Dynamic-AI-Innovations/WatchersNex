@@ -347,7 +347,107 @@ export const api = {
   updateStatusPage: (orgId: string, id: string, input: StatusPageInput) => request<StatusPage>('PUT', `/orgs/${orgId}/status-pages/${id}`, input),
   deleteStatusPage: (orgId: string, id: string) => request<void>('DELETE', `/orgs/${orgId}/status-pages/${id}`),
   deleteOrg: (orgId: string, confirmName: string) => request<void>('DELETE', `/orgs/${orgId}`, { confirmName }),
+  channels: (orgId: string) => request<{ items: Channel[] }>('GET', `/orgs/${orgId}/channels`),
+  createChannel: (orgId: string, input: ChannelInput & { type: ChannelType; url: string }) => request<Channel & { signingSecret?: string }>('POST', `/orgs/${orgId}/channels`, input),
+  updateChannel: (orgId: string, id: string, input: ChannelInput & { url?: string }) => request<Channel>('PUT', `/orgs/${orgId}/channels/${id}`, input),
+  deleteChannel: (orgId: string, id: string) => request<void>('DELETE', `/orgs/${orgId}/channels/${id}`),
+  testChannel: (orgId: string, id: string) => request<{ ok: boolean; statusCode?: number; detail: string }>('POST', `/orgs/${orgId}/channels/${id}/test`),
+  rotateChannelSecret: (orgId: string, id: string) => request<Channel & { signingSecret: string }>('POST', `/orgs/${orgId}/channels/${id}/rotate-secret`),
+  apiKeys: (orgId: string) => request<{ items: ApiKey[] }>('GET', `/orgs/${orgId}/api-keys`),
+  createApiKey: (orgId: string, input: { name: string; role: ApiKey['role']; expiresInDays: number | null }) => request<ApiKey & { key: string }>('POST', `/orgs/${orgId}/api-keys`, input),
+  revokeApiKey: (orgId: string, id: string) => request<void>('DELETE', `/orgs/${orgId}/api-keys/${id}`),
+  slos: (orgId: string) => request<{ method: string; items: Slo[] }>('GET', `/orgs/${orgId}/slos`),
+  createSlo: (orgId: string, input: SloInput) => request<Slo>('POST', `/orgs/${orgId}/slos`, input),
+  updateSlo: (orgId: string, id: string, input: SloInput) => request<Slo>('PUT', `/orgs/${orgId}/slos/${id}`, input),
+  deleteSlo: (orgId: string, id: string) => request<void>('DELETE', `/orgs/${orgId}/slos/${id}`),
+  reliability: (orgId: string, days: number) => request<ReliabilityMetrics>('GET', `/orgs/${orgId}/reliability?days=${days}`),
+  dependencies: (orgId: string) => request<DependencyGraph>('GET', `/orgs/${orgId}/dependencies`),
+  addDependency: (orgId: string, monitorId: string, dependsOnId: string) => request<DependencyGraph>('POST', `/orgs/${orgId}/dependencies`, { monitorId, dependsOnId }),
+  removeDependency: (orgId: string, monitorId: string, dependsOnId: string) => request<void>('DELETE', `/orgs/${orgId}/dependencies/${monitorId}/${dependsOnId}`),
   publicStatus: (slug: string) => request<PublicStatusView>('GET', `/public/status/${encodeURIComponent(slug)}`),
   invitationPreview: (token: string) => request<{ organisationName: string; role: Role; email: string; expiresAt: string }>('GET', `/invitations/preview?token=${encodeURIComponent(token)}`),
   acceptInvitation: (token: string) => request<{ organisationId: string }>('POST', '/invitations/accept', { token }),
 };
+
+export type ChannelType = 'webhook' | 'slack' | 'teams';
+
+export interface ChannelInput {
+  name: string;
+  minSeverity: Severity;
+  notifyOn: Array<'opened' | 'resolved'>;
+  enabled: boolean;
+}
+
+export interface Channel extends ChannelInput {
+  id: string;
+  type: ChannelType;
+  urlHint: string;
+  signed: boolean;
+  lastDelivery: { at: string; ok: boolean | null; detail: string | null } | null;
+  updatedAt: string;
+}
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  prefix: string;
+  role: 'viewer' | 'operator' | 'admin';
+  status: 'active' | 'expired' | 'revoked';
+  createdAt: string;
+  createdByName: string | null;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface SloInput {
+  monitorId: string;
+  name: string;
+  target: number;
+  windowDays: 7 | 28 | 30 | 90;
+}
+
+export interface Slo extends SloInput {
+  id: string;
+  monitorName: string;
+  availability: number | null;
+  periodSeconds: number;
+  downtimeSeconds: number;
+  errorBudgetSeconds: number;
+  errorBudgetRemainingSeconds: number;
+  errorBudgetRemaining: number;
+  burnRate1h: number;
+  burnRate6h: number;
+  status: 'healthy' | 'at-risk' | 'exhausted' | 'no-data';
+}
+
+export interface ReliabilityMetrics {
+  from: string;
+  to: string;
+  days: number;
+  incidents: number;
+  open: number;
+  bySeverity: Record<Severity, number>;
+  mttdSeconds: number | null;
+  mttaSeconds: number | null;
+  mttrSeconds: number | null;
+  acknowledgedShare: number | null;
+  weeks: Array<{ start: string; incidents: number; mttrSeconds: number | null }>;
+  method: string;
+}
+
+export interface DependencyNode {
+  id: string;
+  name: string;
+  type: string;
+  criticality: string;
+  status: MonitorStatus;
+  dependsOn: string[];
+  impactedBy: string[];
+  affects: string[];
+}
+
+export interface DependencyGraph {
+  nodes: DependencyNode[];
+  edges: Array<{ monitorId: string; dependsOnId: string }>;
+}

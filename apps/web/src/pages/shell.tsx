@@ -33,12 +33,12 @@ const NAV: Array<{ path: string; label: string; icon: string; preview?: boolean 
   { path: '', label: 'Overview', icon: 'overview' },
   { path: 'services', label: 'Services', icon: 'services' },
   { path: 'observability', label: 'Observability', icon: 'observability', preview: true },
-  { path: 'dependencies', label: 'Dependencies', icon: 'dependencies', preview: true },
+  { path: 'dependencies', label: 'Dependencies', icon: 'dependencies' },
   { path: 'incidents', label: 'Incidents', icon: 'incidents' },
-  { path: 'slos', label: 'SLOs & Reliability', icon: 'slos', preview: true },
+  { path: 'slos', label: 'SLOs & Reliability', icon: 'slos' },
   { path: 'reports', label: 'Reports', icon: 'reports' },
   { path: 'automation', label: 'Automation', icon: 'automation', preview: true },
-  { path: 'integrations', label: 'Integrations', icon: 'integrations', preview: true },
+  { path: 'integrations', label: 'Integrations', icon: 'integrations' },
   { path: 'settings', label: 'Settings', icon: 'settings' },
 ];
 

@@ -193,7 +193,7 @@ export function MembersSettings() {
   );
 }
 
-const SEVERITY_OPTIONS: Array<{ value: Severity; label: string }> = [
+export const SEVERITY_OPTIONS: Array<{ value: Severity; label: string }> = [
   { value: 'sev1', label: 'SEV1 only (critical)' },
   { value: 'sev2', label: 'SEV2 and above' },
   { value: 'sev3', label: 'SEV3 and above' },
@@ -381,6 +381,18 @@ function describeAudit(e: { action: string; metadata: Record<string, unknown> })
     case 'status_page.create': return `Created status page /status/${String(m.slug ?? '')}`;
     case 'status_page.update': return `${m.published ? 'Updated' : 'Updated (draft)'} status page /status/${String(m.slug ?? '')}`;
     case 'status_page.delete': return `Deleted status page /status/${String(m.slug ?? '')}`;
+    case 'channel.create': return `Added ${String(m.type ?? '')} alert channel "${String(m.name ?? '')}"`;
+    case 'channel.update': return `Changed alert channel "${String(m.name ?? '')}"${m.urlChanged ? ' (new address)' : ''}`;
+    case 'channel.delete': return `Deleted alert channel "${String(m.name ?? '')}"`;
+    case 'channel.test': return `Sent a test alert (${m.ok ? 'delivered' : 'failed'})`;
+    case 'channel.rotate_secret': return `Replaced the signing secret of "${String(m.name ?? '')}"`;
+    case 'api_key.create': return `Created API key "${String(m.name ?? '')}" (${String(m.role ?? '')})`;
+    case 'api_key.revoke': return `Revoked API key ${String(m.prefix ?? '')}…`;
+    case 'slo.create': return `Created SLO "${String(m.name ?? '')}" (${String(m.target ?? '')}%)`;
+    case 'slo.update': return `Changed SLO "${String(m.name ?? '')}" (${String(m.target ?? '')}%)`;
+    case 'slo.delete': return `Deleted SLO "${String(m.name ?? '')}"`;
+    case 'dependency.add': return 'Added a service dependency';
+    case 'dependency.remove': return 'Removed a service dependency';
     default: return e.action;
   }
 }
