@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Pu
 import type { Request, Response } from 'express';
 import { RateLimiter } from '../common/rate-limit.js';
 import { parseBody } from '../common/validation.js';
+import { ApiKeyAccess } from '../identity/api-keys.service.js';
 import { AuthGuard, CurrentSession, requestMeta } from '../identity/auth.guard.js';
 import { AuthService, changePasswordSchema, profileSchema, ResolvedSession } from '../identity/auth.service.js';
 import { AlertPoliciesService, alertPolicySchema } from '../monitoring/alert-policies.service.js';
@@ -27,92 +28,94 @@ export class SettingsController {
 
   @Patch()
   async updateOrg(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Body() body: unknown, @Req() req: Request) {
-    await this.orgs.requireRole(s.user.id, orgId, ['owner']);
+    await this.orgs.requireRole(s, orgId, ['owner']);
     const org = await this.workspace.update(orgId, s.user.id, parseBody(updateOrgSchema, body), requestMeta(req));
     return { ...org, role: 'owner' };
   }
 
   @Get('members')
   async listMembers(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string) {
-    await this.orgs.requireMembership(s.user.id, orgId);
+    await this.orgs.requireMembership(s, orgId);
     return this.members.list(orgId);
   }
 
   @Post('invitations')
   @HttpCode(201)
   async invite(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Body() body: unknown, @Req() req: Request) {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.members.invite(orgId, s.user, parseBody(inviteSchema, body), requestMeta(req));
   }
 
   @Delete('invitations/:invitationId')
   @HttpCode(204)
   async revokeInvite(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('invitationId') id: string, @Req() req: Request): Promise<void> {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     await this.members.revokeInvitation(orgId, s.user.id, id, requestMeta(req));
   }
 
   @Patch('members/:userId')
   async changeRole(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('userId') userId: string, @Body() body: unknown, @Req() req: Request) {
-    const me = await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    const me = await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.members.changeRole(orgId, { id: s.user.id, role: me.role }, userId, parseBody(changeRoleSchema, body).role, requestMeta(req));
   }
 
   @Delete('members/:userId')
   @HttpCode(204)
   async removeMember(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('userId') userId: string, @Req() req: Request): Promise<void> {
-    const me = await this.orgs.requireMembership(s.user.id, orgId);
+    const me = await this.orgs.requireMembership(s, orgId);
     await this.members.remove(orgId, { id: s.user.id, role: me.role }, userId, requestMeta(req));
   }
 
   @Get('alert-policies')
   async listPolicies(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string) {
-    await this.orgs.requireMembership(s.user.id, orgId);
+    await this.orgs.requireMembership(s, orgId);
     return { items: await this.policies.list(orgId) };
   }
 
   @Post('alert-policies')
   @HttpCode(201)
   async createPolicy(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Body() body: unknown, @Req() req: Request) {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.policies.create(orgId, s.user.id, parseBody(alertPolicySchema, body), requestMeta(req));
   }
 
   @Put('alert-policies/:policyId')
   async updatePolicy(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('policyId') id: string, @Body() body: unknown, @Req() req: Request) {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.policies.update(orgId, s.user.id, id, parseBody(alertPolicySchema, body), requestMeta(req));
   }
 
   @Delete('alert-policies/:policyId')
   @HttpCode(204)
   async deletePolicy(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('policyId') id: string, @Req() req: Request): Promise<void> {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     await this.policies.remove(orgId, s.user.id, id, requestMeta(req));
   }
 
   @Get('plan')
   async plan(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string) {
-    await this.orgs.requireMembership(s.user.id, orgId);
+    await this.orgs.requireMembership(s, orgId);
     return this.workspace.planAndUsage(orgId);
   }
 
   @Get('audit-events')
   async audit(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Query() query: unknown) {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.workspace.auditLog(orgId, parseBody(auditQuerySchema, query));
   }
 
+  @ApiKeyAccess()
   @Get('reports/availability')
   async availability(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Query() query: unknown) {
-    await this.orgs.requireMembership(s.user.id, orgId);
+    await this.orgs.requireMembership(s, orgId);
     const q = parseBody(reportQuerySchema, query);
     return this.reports.availability(orgId, q.from, q.to);
   }
 
+  @ApiKeyAccess()
   @Get('reports/availability.csv')
   async availabilityCsv(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Query() query: unknown, @Res() res: Response) {
-    await this.orgs.requireMembership(s.user.id, orgId);
+    await this.orgs.requireMembership(s, orgId);
     const q = parseBody(reportQuerySchema, query);
     const csv = await this.reports.availabilityCsv(orgId, q.from, q.to);
     const name = `watchersnex-availability-${q.from.toISOString().slice(0, 10)}-to-${q.to.toISOString().slice(0, 10)}.csv`;

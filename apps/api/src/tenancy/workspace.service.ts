@@ -43,7 +43,7 @@ export class WorkspaceService {
 
   /**
    * Deletes an organisation for everyone: checks stop, open incidents close,
-   * invitations go, alert rules and status pages switch off, and the address
+   * invitations go, alert rules, channels and status pages switch off, API keys are revoked, and the address
    * is freed. Records stay (marked deleted) for audit and recovery; permanent
    * purge follows the data-retention policy. The owner must type the name.
    */
@@ -59,6 +59,8 @@ export class WorkspaceService {
       await tx.deleteFrom('invitations').where('accepted_at', 'is', null).execute();
       await tx.updateTable('alert_policies').set({ enabled: false }).execute();
       await tx.updateTable('status_pages').set({ published: false }).execute();
+      await tx.updateTable('notification_channels').set({ enabled: false }).execute();
+      await tx.updateTable('api_keys').set({ revoked_at: now, revoked_by: userId }).where('revoked_at', 'is', null).execute();
       await tx
         .updateTable('organisations')
         .set({ status: 'deleted', deleted_at: now, slug: `deleted-${orgId.slice(0, 8)}-${Date.now().toString(36)}` })

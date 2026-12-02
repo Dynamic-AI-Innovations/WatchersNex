@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import type { Logger } from 'pino';
 import { Db, Tx, withAppRole, withTenant } from '../db/database.js';
 import type { EmailSender } from '../email/email.js';
+import { dispatchToChannels } from '../integrations/delivery.js';
 import { resolveRecipients } from './alert-policies.service.js';
 import { CheckResult, runDnsCheck, runHttpCheck, runSslCheck } from './checks.js';
 import { evaluate, MonitorState, severityFor } from './evaluator.js';
@@ -240,10 +241,13 @@ export class MonitoringEngine {
 
       if (!event) return undefined;
       const recipients = await resolveRecipients(tx, event.severity as 'sev1' | 'sev2' | 'sev3' | 'sev4', event.kind);
-      return { event, recipients, result: final.result };
+      return { event, recipients, result: final.result, serviceName: await this.monitorName(tx, monitor.id) };
     });
 
-    if (notify) await this.sendIncidentEmails(monitor, notify.event, notify.recipients, notify.result);
+    if (notify) {
+      await this.sendIncidentEmails(monitor, notify.event, notify.recipients, notify.result);
+      await this.sendToChannels(monitor, notify.event, notify.serviceName, notify.result, final.checkedAt);
+    }
   }
 
   private async inMaintenance(tx: Tx, monitorId: string): Promise<boolean> {
@@ -269,6 +273,34 @@ export class MonitoringEngine {
       .insertInto('incident_events')
       .values({ id: randomUUID(), organisation_id: organisationId, incident_id: incidentId, type, details: JSON.stringify(details) })
       .execute();
+  }
+
+  /** Slack, Teams and webhook channels; failures are recorded, never thrown. */
+  private async sendToChannels(
+    monitor: DueMonitor,
+    event: { kind: 'opened' | 'resolved'; incidentId: string; number: number; title: string; severity: string; startedAt: Date },
+    serviceName: string,
+    result: CheckResult,
+    checkedAt: Date,
+  ): Promise<void> {
+    try {
+      await dispatchToChannels(
+        { db: this.options.db, box: this.options.box, logger: this.options.logger, policy: this.policy, retryDelayMs: Math.min(this.retryDelayMs, 2_000) },
+        {
+          event: event.kind === 'opened' ? 'incident.opened' : 'incident.resolved',
+          organisationId: monitor.organisation_id,
+          incident: {
+            id: event.incidentId, number: event.number, title: event.title, severity: event.severity as 'sev1' | 'sev2' | 'sev3' | 'sev4',
+            status: event.kind === 'opened' ? 'open' : 'resolved', startedAt: event.startedAt, resolvedAt: event.kind === 'resolved' ? checkedAt : null,
+            url: `${this.options.appBaseUrl}/o/${monitor.organisation_id}/incidents/${event.incidentId}`,
+          },
+          service: { id: monitor.id, name: serviceName },
+          message: result.message,
+        },
+      );
+    } catch (error) {
+      this.options.logger.error({ err: error, incidentId: event.incidentId }, 'channel dispatch failed');
+    }
   }
 
   /** Delivery failures are logged per recipient and never undo the incident. */

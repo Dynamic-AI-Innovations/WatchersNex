@@ -40,6 +40,9 @@ const schema = z.object({
   /** Failed logins before an account is locked for 15 minutes. */
   LOGIN_LOCKOUT_THRESHOLD: z.coerce.number().int().min(3).default(10),
 
+  /** Refuse passwords found in public breaches (Have I Been Pwned range API, k-anonymity). */
+  PASSWORD_BREACH_CHECK: bool.default(true),
+
   /** 'log' writes emails to the log (no delivery); 'postmark' sends them. */
   EMAIL_TRANSPORT: z.enum(['log', 'postmark']).default('log'),
   /**

@@ -27,6 +27,12 @@ import { MembersService } from './tenancy/members.service.js';
 import { OrgsController } from './tenancy/orgs.controller.js';
 import { AccountController, InvitationsController, SettingsController } from './tenancy/settings.controller.js';
 import { WorkspaceService } from './tenancy/workspace.service.js';
+import { ApiKeysService } from './identity/api-keys.service.js';
+import { BREACH_CHECKER, BreachChecker, NO_BREACH_CHECK, PwnedPasswordsChecker } from './identity/breach.js';
+import { ChannelsService } from './integrations/channels.service.js';
+import { IntegrationsController } from './integrations/integrations.controller.js';
+import { ReliabilityController } from './reliability/reliability.controller.js';
+import { ReliabilityService } from './reliability/reliability.service.js';
 import { OrgsService } from './tenancy/orgs.service.js';
 
 export interface AppOverrides {
@@ -36,6 +42,13 @@ export interface AppOverrides {
   monitorPolicy?: TargetPolicy;
   /** Tests answer DNS TXT lookups for domain verification themselves. */
   domainLookup?: TxtLookup;
+  /** Tests decide which passwords count as breached. */
+  breachChecker?: BreachChecker;
+}
+
+/** Tests never call the real breach service unless they ask for it. */
+function breachCheckerFor(config: AppConfig, logger: Logger): BreachChecker {
+  return config.PASSWORD_BREACH_CHECK && config.NODE_ENV !== 'test' ? new PwnedPasswordsChecker(logger) : NO_BREACH_CHECK;
 }
 
 function emailSenderFor(config: AppConfig, logger: Logger): EmailSender {
@@ -52,7 +65,7 @@ export class AppModule {
       module: AppModule,
       global: true,
       imports: [DatabaseModule],
-      controllers: [HealthController, AuthController, AccountController, MfaController, OrgsController, SettingsController, InvitationsController, MonitoringController, OperationsController, PublicStatusController],
+      controllers: [HealthController, AuthController, AccountController, MfaController, OrgsController, SettingsController, InvitationsController, MonitoringController, OperationsController, PublicStatusController, IntegrationsController, ReliabilityController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
         { provide: LOGGER, useValue: logger },
@@ -71,6 +84,10 @@ export class AppModule {
         DomainsService,
         MaintenanceService,
         StatusPagesService,
+        ApiKeysService,
+        ChannelsService,
+        ReliabilityService,
+        { provide: BREACH_CHECKER, useValue: overrides.breachChecker ?? breachCheckerFor(config, logger) },
         { provide: DOMAIN_LOOKUP, useValue: overrides.domainLookup ?? publicTxtLookup },
         { provide: MONITOR_POLICY, useValue: overrides.monitorPolicy ?? PUBLIC_ONLY },
       ],

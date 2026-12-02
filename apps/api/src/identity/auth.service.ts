@@ -11,6 +11,7 @@ import { APP_CONFIG, AppConfig } from '../config/config.js';
 import { Db, isUniqueViolation, Tx, withAppRole } from '../db/database.js';
 import { DB } from '../db/database.module.js';
 import { EMAIL_SENDER, EmailMessage, EmailSender } from '../email/email.js';
+import { BREACH_CHECKER, BreachChecker } from './breach.js';
 import { SESSION_ABSOLUTE_MS } from './cookies.js';
 import { MFA_PENDING_TTL_MS } from './mfa.service.js';
 import { burnPasswordCheck, hashPassword, passwordSchema, verifyPassword } from './passwords.js';
@@ -55,6 +56,8 @@ export interface ResolvedSession {
   user: SessionUser;
   /** Password accepted, second factor still required: the session can do nothing else. */
   mfaPending: boolean;
+  /** Set when the request authenticated with an organisation API key instead of a session. */
+  apiKey?: { id: string; organisationId: string; role: 'viewer' | 'operator' | 'admin' };
 }
 
 function invalidCredentials(): ProblemException {
@@ -72,7 +75,17 @@ export class AuthService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(EMAIL_SENDER) private readonly email: EmailSender,
     @Inject(LOGGER) private readonly logger: Logger,
+    @Inject(BREACH_CHECKER) private readonly breaches: BreachChecker,
   ) {}
+
+  /** Refuses passwords known from public breaches (NIST SP 800-63B). */
+  private async assertNotBreached(password: string, field: string): Promise<void> {
+    if (await this.breaches.isBreached(password)) {
+      throw new ProblemException(422, 'validation', 'Invalid request', 'This password has appeared in a known data breach. Choose a different one.', [
+        { field, message: 'has appeared in a known data breach' },
+      ]);
+    }
+  }
 
   /**
    * Always resolves the same way, whether or not the email is registered, so
@@ -80,6 +93,7 @@ export class AuthService {
    * by email instead.
    */
   async register(input: z.infer<typeof registerSchema>, meta: RequestMeta): Promise<void> {
+    await this.assertNotBreached(input.password, 'password');
     const passwordHash = await hashPassword(input.password);
     const existing = await withAppRole(this.db, (tx) =>
       tx.selectFrom('users').select('id').where('email', '=', input.email).executeTakeFirst(),
@@ -282,6 +296,7 @@ export class AuthService {
 
   /** Sets a new password, clears any lockout and signs out every existing session. */
   async resetPassword(input: z.infer<typeof resetSchema>, meta: RequestMeta): Promise<void> {
+    await this.assertNotBreached(input.password, 'password');
     const passwordHash = await hashPassword(input.password);
     await withAppRole(this.db, async (tx) => {
       const userId = await this.consumeToken(tx, 'reset_password', input.token);
@@ -323,6 +338,7 @@ export class AuthService {
         { field: 'newPassword', message: 'must not be your email address' },
       ]);
     }
+    await this.assertNotBreached(input.newPassword, 'newPassword');
     const passwordHash = await hashPassword(input.newPassword);
     await withAppRole(this.db, async (tx) => {
       await tx.updateTable('users').set({ password_hash: passwordHash, password_changed_at: new Date() }).where('id', '=', session.user.id).execute();

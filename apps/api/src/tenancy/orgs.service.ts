@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { ProblemException } from '../common/problem.filter.js';
 import { Db, isUniqueViolation, isUuid, withAppRole, withTenant } from '../db/database.js';
 import { DB } from '../db/database.module.js';
-import type { RequestMeta } from '../identity/auth.service.js';
+import { lowerRole } from '../identity/api-keys.service.js';
+import type { RequestMeta, ResolvedSession } from '../identity/auth.service.js';
 
 const SLUG = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -58,22 +59,30 @@ export class OrgsService {
     return rows.rows.map((r) => ({ id: r.organisation_id, name: r.name, slug: r.slug, role: r.role }));
   }
 
-  /** The caller's role in an organisation; 404 when not a member, so existence isn't revealed. */
-  async requireMembership(userId: string, orgId: string): Promise<OrgSummary> {
+  /**
+   * The caller's role in an organisation; 404 when not a member, so existence
+   * isn't revealed. For an API key the organisation must be the key's own, and
+   * the role is the weaker of the key's role and its creator's current role.
+   */
+  async requireMembership(actor: string | ResolvedSession, orgId: string): Promise<OrgSummary> {
     if (!isUuid(orgId)) throw notFound();
+    const userId = typeof actor === 'string' ? actor : actor.user.id;
+    const key = typeof actor === 'string' ? undefined : actor.apiKey;
+    if (key && key.organisationId !== orgId) throw notFound();
     const membership = (await this.listForUser(userId)).find((m) => m.id === orgId);
     if (!membership) throw notFound();
-    return membership;
+    return key ? { ...membership, role: lowerRole(membership.role, key.role) } : membership;
   }
 
   /**
    * Membership with one of the allowed roles. Non-members get 404 (existence
    * isn't revealed); members without the role get 403 with a clear reason.
    */
-  async requireRole(userId: string, orgId: string, allowed: Role[]): Promise<OrgSummary> {
-    const membership = await this.requireMembership(userId, orgId);
+  async requireRole(actor: string | ResolvedSession, orgId: string, allowed: Role[]): Promise<OrgSummary> {
+    const membership = await this.requireMembership(actor, orgId);
     if (!allowed.includes(membership.role)) {
-      throw new ProblemException(403, 'forbidden', 'Not allowed', `Your role (${membership.role}) can't do this. Ask an organisation admin.`);
+      const who = typeof actor !== 'string' && actor.apiKey ? "This API key's role" : 'Your role';
+      throw new ProblemException(403, 'forbidden', 'Not allowed', `${who} (${membership.role}) can't do this. Ask an organisation admin.`);
     }
     return membership;
   }

@@ -205,6 +205,58 @@ export interface Database {
     created_at: Generated<Date>;
     updated_at: Generated<Date>;
   };
+  notification_channels: {
+    id: string;
+    organisation_id: string;
+    name: string;
+    type: 'webhook' | 'slack' | 'teams';
+    url_ciphertext: Buffer;
+    url_hint: string;
+    signing_secret_ciphertext: Buffer | null;
+    min_severity: Generated<'sev1' | 'sev2' | 'sev3' | 'sev4'>;
+    notify_on: Generated<string[]>;
+    enabled: Generated<boolean>;
+    last_delivery_at: Date | null;
+    last_delivery_ok: boolean | null;
+    last_delivery_detail: string | null;
+    created_by: string;
+    created_at: Generated<Date>;
+    updated_at: Generated<Date>;
+  };
+  api_keys: {
+    id: string;
+    organisation_id: string;
+    name: string;
+    prefix: string;
+    token_hash: Buffer;
+    role: 'viewer' | 'operator' | 'admin';
+    created_by: string;
+    created_at: Generated<Date>;
+    expires_at: Date | null;
+    last_used_at: Date | null;
+    last_used_ip: string | null;
+    revoked_at: Date | null;
+    revoked_by: string | null;
+  };
+  slos: {
+    id: string;
+    organisation_id: string;
+    monitor_id: string;
+    name: string;
+    /** numeric(6,3): pg returns it as a string */
+    target: string | number;
+    window_days: number;
+    created_by: string;
+    created_at: Generated<Date>;
+    updated_at: Generated<Date>;
+  };
+  service_dependencies: {
+    organisation_id: string;
+    monitor_id: string;
+    depends_on_id: string;
+    created_by: string;
+    created_at: Generated<Date>;
+  };
   audit_events: {
     id: string;
     organisation_id: string | null;

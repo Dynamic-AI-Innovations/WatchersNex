@@ -10,6 +10,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { ProblemException } from '../common/problem.filter.js';
 import { APP_CONFIG, AppConfig } from '../config/config.js';
+import { API_KEY_ACCESS, ApiKeysService } from './api-keys.service.js';
 import { AuthService, RequestMeta, ResolvedSession } from './auth.service.js';
 import { cookieNames } from './cookies.js';
 import { ALLOW_MFA_PENDING } from './mfa.service.js';
@@ -35,10 +36,13 @@ export class AuthGuard implements CanActivate {
     private readonly auth: AuthService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly reflector: Reflector,
+    private readonly apiKeys: ApiKeysService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<AuthedRequest>();
+    const authorization = req.get('authorization');
+    if (authorization !== undefined) return this.apiKey(context, req, authorization);
     const names = cookieNames(this.config);
     const token: unknown = req.cookies?.[names.session];
     const session = typeof token === 'string' && token.length > 0 ? await this.auth.resolveSession(token) : null;
@@ -61,6 +65,28 @@ export class AuthGuard implements CanActivate {
       }
     }
 
+    req.auth = session;
+    return true;
+  }
+
+  /**
+   * Bearer API keys. Only routes marked @ApiKeyAccess() accept them; no CSRF
+   * check, because a bearer header is never sent automatically by a browser.
+   */
+  private async apiKey(context: ExecutionContext, req: AuthedRequest, authorization: string): Promise<boolean> {
+    const match = /^Bearer\s+(\S+)$/i.exec(authorization.trim());
+    if (!match) {
+      throw new ProblemException(401, 'invalid-api-key', 'API key not valid', 'Send the key as "Authorization: Bearer wnx_…".');
+    }
+    const allowed = this.reflector.getAllAndOverride<boolean>(API_KEY_ACCESS, [context.getHandler(), context.getClass()]);
+    if (!allowed) {
+      throw new ProblemException(403, 'api-key-not-allowed', 'Not available with an API key', 'This action is only available when signed in to WatchersNex.');
+    }
+    const session = await this.apiKeys.resolve(match[1]!, req.ip ?? null);
+    if (!session) {
+      throw new ProblemException(401, 'invalid-api-key', 'API key not valid', 'The API key is invalid, expired or revoked.');
+    }
+    this.apiKeys.consume(session.apiKey!.id);
     req.auth = session;
     return true;
   }

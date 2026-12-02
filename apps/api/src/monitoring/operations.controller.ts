@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { RateLimiter } from '../common/rate-limit.js';
 import { parseBody } from '../common/validation.js';
 import { APP_CONFIG, AppConfig } from '../config/config.js';
+import { ApiKeyAccess } from '../identity/api-keys.service.js';
 import { AuthGuard, CurrentSession, requestMeta } from '../identity/auth.guard.js';
 import type { ResolvedSession } from '../identity/auth.service.js';
 import { OrgsService } from '../tenancy/orgs.service.js';
@@ -28,80 +29,85 @@ export class OperationsController {
   @Delete()
   @HttpCode(204)
   async deleteOrg(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Body() body: unknown, @Req() req: Request): Promise<void> {
-    await this.orgs.requireRole(s.user.id, orgId, ['owner']);
+    await this.orgs.requireRole(s, orgId, ['owner']);
     await this.workspace.deleteOrg(orgId, s.user.id, parseBody(deleteOrgSchema, body).confirmName, requestMeta(req));
   }
 
+  @ApiKeyAccess()
   @Get('domains')
   async listDomains(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string) {
-    await this.orgs.requireMembership(s.user.id, orgId);
+    await this.orgs.requireMembership(s, orgId);
     return { items: await this.domains.list(orgId) };
   }
 
   @Post('domains')
   @HttpCode(201)
   async addDomain(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Body() body: unknown, @Req() req: Request) {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.domains.add(orgId, s.user.id, parseBody(domainSchema, body).domain, requestMeta(req));
   }
 
   @Post('domains/:id/verify')
   @HttpCode(200)
   async verifyDomain(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('id') id: string, @Req() req: Request) {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.domains.verify(orgId, s.user.id, id, requestMeta(req));
   }
 
   @Delete('domains/:id')
   @HttpCode(204)
   async removeDomain(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('id') id: string, @Req() req: Request): Promise<void> {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     await this.domains.remove(orgId, s.user.id, id, requestMeta(req));
   }
 
+  @ApiKeyAccess()
   @Get('maintenance-windows')
   async listMaintenance(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string) {
-    await this.orgs.requireMembership(s.user.id, orgId);
+    await this.orgs.requireMembership(s, orgId);
     return { items: await this.maintenance.list(orgId) };
   }
 
+  @ApiKeyAccess()
   @Post('maintenance-windows')
   @HttpCode(201)
   async createMaintenance(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Body() body: unknown, @Req() req: Request) {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.maintenance.create(orgId, s.user.id, parseBody(maintenanceSchema, body), requestMeta(req));
   }
 
+  @ApiKeyAccess()
   @Post('maintenance-windows/:id/cancel')
   @HttpCode(200)
   async cancelMaintenance(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('id') id: string, @Req() req: Request) {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.maintenance.cancel(orgId, s.user.id, id, requestMeta(req));
   }
 
+  @ApiKeyAccess()
   @Get('status-pages')
   async listStatusPages(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string) {
-    await this.orgs.requireMembership(s.user.id, orgId);
+    await this.orgs.requireMembership(s, orgId);
     return { items: await this.statusPages.list(orgId) };
   }
 
   @Post('status-pages')
   @HttpCode(201)
   async createStatusPage(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Body() body: unknown, @Req() req: Request) {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.statusPages.create(orgId, s.user.id, parseBody(statusPageSchema, body), requestMeta(req));
   }
 
   @Put('status-pages/:id')
   async updateStatusPage(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('id') id: string, @Body() body: unknown, @Req() req: Request) {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     return this.statusPages.update(orgId, s.user.id, id, parseBody(statusPageSchema, body), requestMeta(req));
   }
 
   @Delete('status-pages/:id')
   @HttpCode(204)
   async deleteStatusPage(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('id') id: string, @Req() req: Request): Promise<void> {
-    await this.orgs.requireRole(s.user.id, orgId, [...ADMINS]);
+    await this.orgs.requireRole(s, orgId, [...ADMINS]);
     await this.statusPages.remove(orgId, s.user.id, id, requestMeta(req));
   }
 }
