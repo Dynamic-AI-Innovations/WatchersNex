@@ -487,3 +487,4 @@ a:hover { text-decoration: underline; }
   .key-form, .dep-form { grid-template-columns: 1fr; }
   .dep-form__word { padding: 0; }
 }
+.section-head .button { white-space: nowrap; }
