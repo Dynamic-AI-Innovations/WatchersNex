@@ -472,7 +472,11 @@ a:hover { text-decoration: underline; }
 .slo-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-4); }
 .slo { display: grid; gap: var(--space-3); padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
 .slo:last-child { border-bottom: 0; padding-bottom: 0; }
-.slo__facts { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.slo__facts { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); }
+.slo__facts > div { display: block; }
+.slo__facts dt { font-size: 12px; }
+.slo__facts dd { font-weight: 600; }
+.slo-list + p { margin-top: var(--space-4); }
 .meter__bar span.is-critical { background: var(--red-500); }
 .tags { display: flex; flex-wrap: wrap; gap: var(--space-1); justify-content: flex-end; }
 .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--cloud-50); font-size: 13px; }
