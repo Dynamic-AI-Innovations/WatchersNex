@@ -7,6 +7,8 @@ import { DB } from '../db/database.module.js';
 import type { RequestMeta } from '../identity/auth.service.js';
 
 export const noteSchema = z.object({ text: z.string().trim().min(1).max(2000) });
+export const assignSchema = z.object({ userId: z.string().uuid().nullable() });
+export const severitySchema = z.object({ severity: z.enum(['sev1', 'sev2', 'sev3', 'sev4']) });
 export const listIncidentsSchema = z.object({ status: z.enum(['open', 'resolved', 'all']).default('all') });
 
 function notFound(): ProblemException {
@@ -23,7 +25,8 @@ export class IncidentsService {
         .selectFrom('incidents as i')
         .innerJoin('monitors as m', 'm.id', 'i.monitor_id')
         .leftJoin('users as u', 'u.id', 'i.acknowledged_by')
-        .select([
+        .leftJoin('users as a', 'a.id', 'i.assignee_id')
+        .select(['a.name as assigneeName', 
           'i.id', 'i.number', 'i.title', 'i.severity', 'i.status', 'i.started_at', 'i.detected_at',
           'i.acknowledged_at', 'i.resolved_at', 'm.id as monitorId', 'm.name as monitorName', 'u.name as acknowledgedByName',
         ])
@@ -42,7 +45,8 @@ export class IncidentsService {
         .selectFrom('incidents as i')
         .innerJoin('monitors as m', 'm.id', 'i.monitor_id')
         .selectAll('i')
-        .select(['m.name as monitorName', 'm.target as monitorTarget', 'm.type as monitorType'])
+        .leftJoin('users as a', 'a.id', 'i.assignee_id')
+        .select(['m.name as monitorName', 'm.target as monitorTarget', 'm.type as monitorType', 'a.name as assigneeName'])
         .where('i.id', '=', incidentId)
         .executeTakeFirst();
       if (!incident) throw notFound();
@@ -103,6 +107,38 @@ export class IncidentsService {
     });
   }
 
+  /** Assigns an owner for the response, or clears it. The assignee must be a member (RLS scopes the lookup). */
+  async assign(orgId: string, userId: string, incidentId: string, assigneeId: string | null, meta: RequestMeta) {
+    return this.transition(orgId, incidentId, async (tx) => {
+      let assigneeName: string | null = null;
+      if (assigneeId) {
+        const member = await tx
+          .selectFrom('memberships as m')
+          .innerJoin('users as u', 'u.id', 'm.user_id')
+          .select('u.name')
+          .where('m.user_id', '=', assigneeId)
+          .executeTakeFirst();
+        if (!member) {
+          throw new ProblemException(422, 'validation', 'Invalid request', 'Incidents can only be assigned to members of this organisation.', [{ field: 'userId', message: 'is not a member' }]);
+        }
+        assigneeName = member.name;
+      }
+      await tx.updateTable('incidents').set({ assignee_id: assigneeId }).where('id', '=', incidentId).execute();
+      await this.event(tx, orgId, incidentId, 'assigned', userId, { assigneeId, assigneeName });
+      await this.audit(tx, orgId, userId, 'incident.assign', incidentId, meta);
+    });
+  }
+
+  async setSeverity(orgId: string, userId: string, incidentId: string, severity: 'sev1' | 'sev2' | 'sev3' | 'sev4', meta: RequestMeta) {
+    return this.transition(orgId, incidentId, async (tx) => {
+      const current = await tx.selectFrom('incidents').select('severity').where('id', '=', incidentId).executeTakeFirstOrThrow();
+      if (current.severity === severity) return;
+      await tx.updateTable('incidents').set({ severity }).where('id', '=', incidentId).execute();
+      await this.event(tx, orgId, incidentId, 'severity_changed', userId, { from: current.severity, to: severity });
+      await this.audit(tx, orgId, userId, 'incident.severity', incidentId, meta);
+    });
+  }
+
   private async transition(orgId: string, incidentId: string, work: (tx: Tx) => Promise<void>) {
     if (!isUuid(incidentId)) throw notFound();
     await withTenant(this.db, orgId, async (tx) => {
@@ -113,7 +149,7 @@ export class IncidentsService {
     return this.get(orgId, incidentId);
   }
 
-  private async event(tx: Tx, orgId: string, incidentId: string, type: 'acknowledged' | 'resolved' | 'note', actorId: string, details: unknown) {
+  private async event(tx: Tx, orgId: string, incidentId: string, type: 'acknowledged' | 'resolved' | 'note' | 'assigned' | 'severity_changed', actorId: string, details: unknown) {
     await tx
       .insertInto('incident_events')
       .values({ id: randomUUID(), organisation_id: orgId, incident_id: incidentId, type, actor_id: actorId, details: JSON.stringify(details) })

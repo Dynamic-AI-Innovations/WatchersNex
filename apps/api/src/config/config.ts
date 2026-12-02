@@ -24,6 +24,11 @@ const schema = z.object({
    * app's Vercel rewrite also sits in front.
    */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
+  /**
+   * 32 random bytes, base64. Encrypts TOTP seeds and monitor secret headers
+   * at rest (see common/secret-box.ts). Features needing it answer 503 until set.
+   */
+  DATA_ENCRYPTION_KEY: z.string().min(40).optional(),
   /** Label recorded on every check result from this worker. */
   PROBE_REGION: z.string().min(1).max(40).default('eu-west'),
   /** Public URL of the web app; links in emails point here. */

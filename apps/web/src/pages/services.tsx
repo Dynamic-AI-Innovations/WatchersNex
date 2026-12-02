@@ -191,6 +191,7 @@ export function ServiceDetailPage() {
         </div>
         {canManage && (
           <div className="actions">
+            <Link className="button button--secondary" to={`/o/${org.id}/services/${data.id}/edit`}>Edit</Link>
             {data.enabled ? (
               <button className="button button--secondary" disabled={busy} onClick={() => act(() => api.pauseMonitor(org.id, data.id))}>Pause</button>
             ) : (
@@ -271,6 +272,87 @@ export function ServiceDetailPage() {
           </ul>
         )}
       </section>
+    </>
+  );
+}
+
+export function EditServicePage() {
+  const { org, canManage } = useOrg();
+  const { monitorId = '' } = useParams();
+  const navigate = useNavigate();
+  const { data, error } = usePolling(() => api.monitor(org.id, monitorId), [org.id, monitorId], 600_000);
+  if (error) return <ProblemNotice error={error} />;
+  if (!data) return <p aria-live="polite">Loading…</p>;
+  if (!canManage) return <Notice kind="info" title="Not available">Only owners and admins can edit services.</Notice>;
+  return <EditServiceForm key={data.id} monitor={data} onDone={() => navigate(`/o/${org.id}/services/${data.id}`)} />;
+}
+
+function EditServiceForm({ monitor, onDone }: { monitor: Awaited<ReturnType<typeof api.monitor>>; onDone: () => void }) {
+  const { org } = useOrg();
+  const config = monitor.config as Record<string, unknown>;
+  const urlTarget = monitor.type === 'http' || monitor.type === 'api';
+  const [name, setName] = useState(monitor.name);
+  const [intervalSeconds, setIntervalSeconds] = useState(monitor.intervalSeconds);
+  const [criticality, setCriticality] = useState(monitor.criticality);
+  const [keyword, setKeyword] = useState(typeof config.keyword === 'string' ? config.keyword : '');
+  const [timeoutSeconds, setTimeoutSeconds] = useState(String(Number(config.timeoutMs ?? 10000) / 1000));
+  const [warnDays, setWarnDays] = useState(String(config.warnDays ?? 14));
+  const [expectedValue, setExpectedValue] = useState(typeof config.expectedValue === 'string' ? config.expectedValue : '');
+
+  const nextConfig = (): Record<string, unknown> => {
+    if (urlTarget) return { keyword: keyword.trim() ? keyword.trim() : null, timeoutMs: Math.round(Number(timeoutSeconds) * 1000) };
+    if (monitor.type === 'ssl') return { warnDays: Number(warnDays) };
+    return { expectedValue: expectedValue.trim() ? expectedValue.trim() : null };
+  };
+  const { submit, pending, error } = useSubmit(
+    () => api.updateMonitor(org.id, monitor.id, { name, intervalSeconds, criticality, config: nextConfig() }),
+    onDone,
+  );
+
+  return (
+    <>
+      <p className="crumb"><Link to={`/o/${org.id}/services`}>Services</Link> / <Link to={`/o/${org.id}/services/${monitor.id}`}>{monitor.name}</Link> /</p>
+      <div className="page-header">
+        <div>
+          <h1>Edit service</h1>
+          <p>{TYPE_LABEL[monitor.type]} · {monitor.target}</p>
+        </div>
+      </div>
+      <form className="panel form form--wide" onSubmit={submit} noValidate>
+        {error && error.code !== 'validation' && <ProblemNotice error={error} />}
+        <Notice kind="info">The address and check type can't change: that would make it a different service and mix its history. Add a new service instead.</Notice>
+        <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} error={error?.fieldError('name')} />
+        {urlTarget && (
+          <>
+            <Field label="Text the page must contain (optional)" value={keyword} onChange={(e) => setKeyword(e.target.value)} error={error?.fieldError('config.keyword')} />
+            <Field label="Timeout (seconds)" type="number" min={1} max={30} value={timeoutSeconds} onChange={(e) => setTimeoutSeconds(e.target.value)} hint="Between 1 and 30 seconds." error={error?.fieldError('config.timeoutMs')} />
+          </>
+        )}
+        {monitor.type === 'ssl' && (
+          <Field label="Warn this many days before expiry" type="number" min={1} max={90} value={warnDays} onChange={(e) => setWarnDays(e.target.value)} error={error?.fieldError('config.warnDays')} />
+        )}
+        {monitor.type === 'dns' && (
+          <Field label="Expected value (optional)" value={expectedValue} onChange={(e) => setExpectedValue(e.target.value)} hint="e.g. the IP address the record must resolve to." error={error?.fieldError('config.expectedValue')} />
+        )}
+        <div className="field">
+          <label htmlFor="edit-interval">Check frequency</label>
+          <select id="edit-interval" value={intervalSeconds} onChange={(e) => setIntervalSeconds(Number(e.target.value))}>
+            {INTERVALS.map((i) => <option key={i.value} value={i.value}>{i.label}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="edit-criticality">Importance</label>
+          <select id="edit-criticality" value={criticality} onChange={(e) => setCriticality(e.target.value as typeof criticality)}>
+            <option value="critical">Critical (incidents start as SEV1)</option>
+            <option value="standard">Standard (SEV2)</option>
+            <option value="low">Low (SEV3)</option>
+          </select>
+        </div>
+        <div className="actions">
+          <button className="button button--primary" disabled={pending}>{pending ? 'Saving…' : 'Save changes'}</button>
+          <Link className="button button--secondary" to={`/o/${org.id}/services/${monitor.id}`}>Cancel</Link>
+        </div>
+      </form>
     </>
   );
 }

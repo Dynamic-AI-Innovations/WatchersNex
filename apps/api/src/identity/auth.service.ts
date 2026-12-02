@@ -12,6 +12,7 @@ import { Db, isUniqueViolation, Tx, withAppRole } from '../db/database.js';
 import { DB } from '../db/database.module.js';
 import { EMAIL_SENDER, EmailMessage, EmailSender } from '../email/email.js';
 import { SESSION_ABSOLUTE_MS } from './cookies.js';
+import { MFA_PENDING_TTL_MS } from './mfa.service.js';
 import { burnPasswordCheck, hashPassword, passwordSchema, verifyPassword } from './passwords.js';
 
 const MINUTE = 60_000;
@@ -46,11 +47,14 @@ export interface SessionUser {
   email: string;
   name: string;
   isPlatformAdmin: boolean;
+  mfaEnabled: boolean;
 }
 
 export interface ResolvedSession {
   sessionId: string;
   user: SessionUser;
+  /** Password accepted, second factor still required: the session can do nothing else. */
+  mfaPending: boolean;
 }
 
 function invalidCredentials(): ProblemException {
@@ -140,7 +144,7 @@ export class AuthService {
   async login(
     input: z.infer<typeof loginSchema>,
     meta: RequestMeta,
-  ): Promise<{ sessionToken: string; csrfToken: string; user: SessionUser }> {
+  ): Promise<{ sessionToken: string; csrfToken: string; user: SessionUser; mfaRequired: boolean }> {
     const user = await withAppRole(this.db, (tx) =>
       tx
         .selectFrom('users')
@@ -179,7 +183,8 @@ export class AuthService {
     }
 
     const sessionToken = newToken();
-    await withAppRole(this.db, async (tx) => {
+    const mfaRequired = await withAppRole(this.db, async (tx) => {
+      const factor = await tx.selectFrom('mfa_factors').select('id').where('user_id', '=', user.id).where('confirmed_at', 'is not', null).executeTakeFirst();
       await tx
         .updateTable('users')
         .set({ failed_login_count: 0, locked_until: null })
@@ -193,15 +198,18 @@ export class AuthService {
           token_hash: hashToken(sessionToken),
           ip: meta.ip,
           user_agent: meta.userAgent?.slice(0, 512) ?? null,
-          expires_at: new Date(Date.now() + SESSION_ABSOLUTE_MS),
+          // A session waiting for the second factor lives for 10 minutes only.
+          expires_at: new Date(Date.now() + (factor ? MFA_PENDING_TTL_MS : SESSION_ABSOLUTE_MS)),
         })
         .execute();
-      await this.audit(tx, user.id, 'user.login', meta);
+      await this.audit(tx, user.id, factor ? 'user.login_password' : 'user.login', meta);
+      return Boolean(factor);
     });
     return {
       sessionToken,
       csrfToken: newToken(),
-      user: { id: user.id, email: user.email, name: user.name, isPlatformAdmin: user.is_platform_admin },
+      user: { id: user.id, email: user.email, name: user.name, isPlatformAdmin: user.is_platform_admin, mfaEnabled: mfaRequired },
+      mfaRequired,
     };
   }
 
@@ -211,7 +219,10 @@ export class AuthService {
       const row = await tx
         .selectFrom('sessions as s')
         .innerJoin('users as u', 'u.id', 's.user_id')
-        .select(['s.id as sessionId', 's.last_seen_at', 'u.id', 'u.email', 'u.name', 'u.is_platform_admin'])
+        .select(['s.id as sessionId', 's.last_seen_at', 's.mfa_verified', 'u.id', 'u.email', 'u.name', 'u.is_platform_admin'])
+        .select((eb) =>
+          eb.exists(eb.selectFrom('mfa_factors as f').select('f.id').whereRef('f.user_id', '=', 'u.id').where('f.confirmed_at', 'is not', null)).as('mfaEnabled'),
+        )
         .where('s.token_hash', '=', hashToken(sessionToken))
         .where('s.revoked_at', 'is', null)
         .where('s.expires_at', '>', new Date())
@@ -229,7 +240,8 @@ export class AuthService {
       }
       return {
         sessionId: row.sessionId,
-        user: { id: row.id, email: row.email, name: row.name, isPlatformAdmin: row.is_platform_admin },
+        user: { id: row.id, email: row.email, name: row.name, isPlatformAdmin: row.is_platform_admin, mfaEnabled: Boolean(row.mfaEnabled) },
+        mfaPending: Boolean(row.mfaEnabled) && !row.mfa_verified,
       };
     });
   }

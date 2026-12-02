@@ -397,3 +397,12 @@ a:hover { text-decoration: underline; }
   .shell { grid-template-rows: auto 1fr; }
   .sidebar { align-content: flex-start; }
 }
+
+/* Organisation switcher in the sidebar */
+.sidebar__org label { display: block; }
+.sidebar__org select {
+  width: 100%; margin-top: 2px; font: inherit; font-weight: 600; color: var(--white);
+  background: transparent; border: 0; padding: 0; cursor: pointer;
+}
+.sidebar__org select option { color: var(--graphite-900); }
+.sidebar__org select:focus-visible { box-shadow: var(--focus-ring); border-radius: 4px; outline: none; }

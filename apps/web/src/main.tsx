@@ -20,7 +20,7 @@ import { AccountPage } from './pages/account';
 import { IncidentDetailPage, IncidentsPage } from './pages/incidents';
 import { InvitePage } from './pages/invite';
 import { OverviewPage } from './pages/overview';
-import { NewServicePage, ServiceDetailPage, ServicesPage } from './pages/services';
+import { EditServicePage, NewServicePage, ServiceDetailPage, ServicesPage } from './pages/services';
 import { PreviewPage, SHOW_PREVIEW_MODULES } from './pages/preview';
 import { ReportsPage } from './pages/reports';
 import { AlertsSettings, AuditLogSettings, GeneralSettings, MembersSettings, PlanSettings, SettingsLayout } from './pages/settings';
@@ -73,6 +73,7 @@ createRoot(document.getElementById('root')!).render(
             <Route path="services" element={<ServicesPage />} />
             <Route path="services/new" element={<NewServicePage />} />
             <Route path="services/:monitorId" element={<ServiceDetailPage />} />
+            <Route path="services/:monitorId/edit" element={<EditServicePage />} />
             <Route path="incidents" element={<IncidentsPage />} />
             <Route path="incidents/:incidentId" element={<IncidentDetailPage />} />
             <Route path="reports" element={<ReportsPage />} />

@@ -15,6 +15,7 @@ import {
 } from './auth.service.js';
 import { AuthGuard, CurrentSession, requestMeta } from './auth.guard.js';
 import { clearSessionCookies, setSessionCookies } from './cookies.js';
+import { AllowMfaPending, MfaService, verifySchema } from './mfa.service.js';
 
 const ACCEPTED = {
   status: 'accepted',
@@ -28,6 +29,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly orgs: OrgsService,
+    private readonly mfa: MfaService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {
     const perMinute = config.AUTH_RATE_LIMIT_PER_MINUTE;
@@ -69,15 +71,27 @@ export class AuthController {
     this.limiters.login.consume(req.ip ?? 'unknown');
     const result = await this.auth.login(parseBody(loginSchema, body), requestMeta(req));
     setSessionCookies(res, this.config, result.sessionToken, result.csrfToken);
-    return { user: result.user };
+    // With two-factor on, the cookies carry a pending session; the client must call /auth/mfa/verify next.
+    return { user: result.user, mfaRequired: result.mfaRequired };
   }
 
   @Post('auth/logout')
   @HttpCode(204)
   @UseGuards(AuthGuard)
+  @AllowMfaPending()
   async logout(@CurrentSession() session: ResolvedSession, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
     await this.auth.logout(session, requestMeta(req));
     clearSessionCookies(res, this.config);
+  }
+
+  @Post('auth/mfa/verify')
+  @HttpCode(204)
+  @UseGuards(AuthGuard)
+  @AllowMfaPending()
+  async verifyMfa(@CurrentSession() session: ResolvedSession, @Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
+    this.limiters.login.consume(req.ip ?? 'unknown');
+    const rotated = await this.mfa.verifyLogin(session, parseBody(verifySchema, body), requestMeta(req));
+    setSessionCookies(res, this.config, rotated.sessionToken, rotated.csrfToken);
   }
 
   @Post('auth/password/forgot')

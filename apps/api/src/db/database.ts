@@ -27,6 +27,23 @@ export interface Database {
     last_seen_at: Generated<Date>;
     expires_at: Date;
     revoked_at: Date | null;
+    mfa_failures: Generated<number>;
+  };
+  mfa_factors: {
+    id: string;
+    user_id: string;
+    type: 'totp';
+    secret_ciphertext: Buffer;
+    confirmed_at: Date | null;
+    created_at: Generated<Date>;
+    last_used_step: string | null;
+  };
+  mfa_recovery_codes: {
+    id: string;
+    user_id: string;
+    code_hash: Buffer;
+    used_at: Date | null;
+    created_at: Generated<Date>;
   };
   verification_tokens: {
     id: string;
@@ -112,12 +129,13 @@ export interface Database {
     acknowledged_by: string | null;
     resolved_at: Date | null;
     resolved_by: string | null;
+    assignee_id: string | null;
   };
   incident_events: {
     id: string;
     organisation_id: string;
     incident_id: string;
-    type: 'opened' | 'notified' | 'acknowledged' | 'note' | 'severity_changed' | 'resolved' | 'reopened';
+    type: 'opened' | 'notified' | 'acknowledged' | 'note' | 'severity_changed' | 'assigned' | 'resolved' | 'reopened';
     actor_id: string | null;
     occurred_at: Generated<Date>;
     details: Generated<unknown>;

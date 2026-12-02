@@ -4,7 +4,7 @@ import { parseBody } from '../common/validation.js';
 import { AuthGuard, CurrentSession, requestMeta } from '../identity/auth.guard.js';
 import type { ResolvedSession } from '../identity/auth.service.js';
 import { OrgsService } from '../tenancy/orgs.service.js';
-import { IncidentsService, listIncidentsSchema, noteSchema } from './incidents.service.js';
+import { assignSchema, IncidentsService, listIncidentsSchema, noteSchema, severitySchema } from './incidents.service.js';
 import { createMonitorSchema, MonitorsService, updateMonitorSchema } from './monitors.service.js';
 
 const MANAGE = ['owner', 'admin'] as const;
@@ -91,6 +91,18 @@ export class MonitoringController {
   async resolve(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('incidentId') incidentId: string, @Req() req: Request) {
     await this.orgs.requireRole(s.user.id, orgId, [...RESPOND]);
     return this.incidents.resolve(orgId, s.user.id, incidentId, requestMeta(req));
+  }
+
+  @Post('incidents/:incidentId/assign')
+  async assign(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('incidentId') incidentId: string, @Body() body: unknown, @Req() req: Request) {
+    await this.orgs.requireRole(s.user.id, orgId, [...RESPOND]);
+    return this.incidents.assign(orgId, s.user.id, incidentId, parseBody(assignSchema, body).userId, requestMeta(req));
+  }
+
+  @Patch('incidents/:incidentId')
+  async setSeverity(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('incidentId') incidentId: string, @Body() body: unknown, @Req() req: Request) {
+    await this.orgs.requireRole(s.user.id, orgId, [...RESPOND]);
+    return this.incidents.setSeverity(orgId, s.user.id, incidentId, parseBody(severitySchema, body).severity, requestMeta(req));
   }
 
   @Post('incidents/:incidentId/notes')

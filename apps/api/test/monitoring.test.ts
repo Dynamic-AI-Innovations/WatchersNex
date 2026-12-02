@@ -182,6 +182,48 @@ describe('monitoring engine and incident lifecycle', () => {
     fixture.status = 200;
   });
 
+  it('assigns an incident to a member and changes its severity, on the timeline', async () => {
+    const incidentId = randomUUID();
+    await admin.query(
+      `INSERT INTO incidents (id, organisation_id, number, monitor_id, title, severity, status, started_at, detected_at)
+       VALUES ($1, $2, 77, $3, 'Manual test incident', 'sev3', 'open', now(), now())`,
+      [incidentId, orgId, monitorId],
+    );
+    const ownerId = (await as(owner).get('/v1/me').expect(200)).body.user.id;
+    const outsider = await account('Stranger');
+    const outsiderId = (await as(outsider).get('/v1/me').expect(200)).body.user.id;
+
+    await as(owner).post(`/v1/orgs/${orgId}/incidents/${incidentId}/assign`, { userId: outsiderId }).expect(422);
+    const assigned = await as(owner).post(`/v1/orgs/${orgId}/incidents/${incidentId}/assign`, { userId: ownerId }).expect(201);
+    expect(assigned.body.assigneeName).toBe('Owner');
+    const raised = await http
+      .patch(`/v1/orgs/${orgId}/incidents/${incidentId}`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ severity: 'sev1' })
+      .expect(200);
+    expect(raised.body.severity).toBe('sev1');
+    expect(raised.body.timeline.map((e: { type: string }) => e.type)).toEqual(['assigned', 'severity_changed']);
+    expect(raised.body.timeline[1].details).toEqual({ from: 'sev3', to: 'sev1' });
+    await as(owner).post(`/v1/orgs/${orgId}/incidents/${incidentId}/assign`, { userId: null }).expect(201);
+  });
+
+  it('clears a saved setting when it is sent as null', async () => {
+    await http
+      .patch(`/v1/orgs/${orgId}/monitors/${monitorId}`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ config: { keyword: 'WatchersNex' } })
+      .expect(200);
+    const cleared = await http
+      .patch(`/v1/orgs/${orgId}/monitors/${monitorId}`)
+      .set('Cookie', owner.cookie)
+      .set('X-CSRF-Token', owner.csrf)
+      .send({ config: { keyword: null } })
+      .expect(200);
+    expect(cleared.body.config.keyword).toBeUndefined();
+  });
+
   it('stops checking a paused monitor', async () => {
     await as(owner).post(`/v1/orgs/${orgId}/monitors/${monitorId}/pause`).expect(201);
     const before = fixture.hits;

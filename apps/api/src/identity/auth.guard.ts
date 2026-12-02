@@ -6,11 +6,13 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { ProblemException } from '../common/problem.filter.js';
 import { APP_CONFIG, AppConfig } from '../config/config.js';
 import { AuthService, RequestMeta, ResolvedSession } from './auth.service.js';
 import { cookieNames } from './cookies.js';
+import { ALLOW_MFA_PENDING } from './mfa.service.js';
 
 export type AuthedRequest = Request & { auth?: ResolvedSession };
 
@@ -32,6 +34,7 @@ export class AuthGuard implements CanActivate {
   constructor(
     private readonly auth: AuthService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly reflector: Reflector,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -48,6 +51,13 @@ export class AuthGuard implements CanActivate {
       const cookie: unknown = req.cookies?.[names.csrf];
       if (!header || typeof cookie !== 'string' || !sameToken(header, cookie)) {
         throw new ProblemException(403, 'csrf', 'Request blocked', 'The request is missing a valid CSRF token. Reload the page and try again.');
+      }
+    }
+
+    if (session.mfaPending) {
+      const allowed = this.reflector.getAllAndOverride<boolean>(ALLOW_MFA_PENDING, [context.getHandler(), context.getClass()]);
+      if (!allowed) {
+        throw new ProblemException(401, 'mfa-required', 'Two-factor code required', 'Enter the code from your authenticator app to finish signing in.');
       }
     }
 

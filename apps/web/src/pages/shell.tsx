@@ -53,7 +53,7 @@ function NavIcon({ name }: { name: string }) {
 /** Authenticated app shell: sidebar navigation plus the current page. */
 export function OrgShell() {
   const { orgId = '' } = useParams();
-  const { user, signOut } = useSession();
+  const { user, signOut, organisations } = useSession();
   const navigate = useNavigate();
   const [org, setOrg] = useState<Organisation | undefined>();
   const [error, setError] = useState<ApiError | undefined>();
@@ -76,8 +76,16 @@ export function OrgShell() {
       <aside className="sidebar" aria-label="Main navigation">
         <div className="sidebar__product">WatchersNex</div>
         <div className="sidebar__org">
-          <small>Organisation</small>
-          <span>{org?.name ?? '…'}</span>
+          <label htmlFor="org-switcher"><small>Organisation</small></label>
+          <select
+            id="org-switcher"
+            value={orgId}
+            onChange={(e) => navigate(e.target.value === '__new' ? '/onboarding' : `/o/${e.target.value}`)}
+          >
+            {!organisations.some((o) => o.id === orgId) && <option value={orgId}>{org?.name ?? '…'}</option>}
+            {organisations.map((o) => <option key={o.id} value={o.id}>{o.id === orgId && org ? org.name : o.name}</option>)}
+            <option value="__new">+ New organisation…</option>
+          </select>
         </div>
         <nav className="nav">
           {items.map((n) => (

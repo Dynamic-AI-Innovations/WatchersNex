@@ -174,7 +174,10 @@ export class MonitorsService {
       let config: unknown;
       if (input.config) {
         const schema = existing.type === 'ssl' ? sslConfig : existing.type === 'dns' ? dnsConfig : httpConfig;
-        const parsed = schema.safeParse({ ...(existing.config as object), ...input.config });
+        // Merge onto the saved settings; an explicit null removes a setting (e.g. clearing the keyword).
+        const merged: Record<string, unknown> = { ...(existing.config as object), ...input.config };
+        for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
+        const parsed = schema.safeParse(merged);
         if (!parsed.success) {
           throw new ProblemException(422, 'validation', 'Invalid request', 'One or more fields are invalid.', parsed.error.issues.map((i) => ({ field: `config.${i.path.join('.')}`, message: i.message })));
         }

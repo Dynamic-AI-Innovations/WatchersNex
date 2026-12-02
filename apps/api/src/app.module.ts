@@ -9,6 +9,9 @@ import { HealthController } from './health/health.controller.js';
 import { AuthController } from './identity/auth.controller.js';
 import { AuthGuard } from './identity/auth.guard.js';
 import { AuthService } from './identity/auth.service.js';
+import { MfaController } from './identity/mfa.controller.js';
+import { MfaService } from './identity/mfa.service.js';
+import { SECRET_BOX, SecretBox } from './common/secret-box.js';
 import { IncidentsService } from './monitoring/incidents.service.js';
 import { MonitoringController } from './monitoring/monitoring.controller.js';
 import { MonitorsService } from './monitoring/monitors.service.js';
@@ -43,12 +46,14 @@ export class AppModule {
       module: AppModule,
       global: true,
       imports: [DatabaseModule],
-      controllers: [HealthController, AuthController, AccountController, OrgsController, SettingsController, InvitationsController, MonitoringController],
+      controllers: [HealthController, AuthController, AccountController, MfaController, OrgsController, SettingsController, InvitationsController, MonitoringController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
         { provide: LOGGER, useValue: logger },
         { provide: EMAIL_SENDER, useValue: overrides.emailSender ?? emailSenderFor(config, logger) },
         AuthService,
+        MfaService,
+        { provide: SECRET_BOX, useValue: new SecretBox(config.DATA_ENCRYPTION_KEY) },
         AuthGuard,
         OrgsService,
         MonitorsService,
@@ -59,7 +64,7 @@ export class AppModule {
         ReportsService,
         { provide: MONITOR_POLICY, useValue: overrides.monitorPolicy ?? PUBLIC_ONLY },
       ],
-      exports: [APP_CONFIG, LOGGER, EMAIL_SENDER],
+      exports: [APP_CONFIG, LOGGER, EMAIL_SENDER, SECRET_BOX],
     };
   }
 }
