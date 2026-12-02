@@ -41,7 +41,8 @@ export interface ServiceAvailability {
  */
 export const METHOD_NOTE =
   'Availability = 1 − (confirmed incident time ÷ monitored time). Incident time runs from the first failing check to recovery. ' +
-  'Monitored time starts when the service was added if that is after the report start. Check statistics cover the last 30 days of raw results.';
+  'Monitored time starts when the service was added if that is after the report start. Planned maintenance windows open no incidents, so they are not counted as downtime. ' +
+  'Check statistics cover the last 30 days of raw results.';
 
 @Injectable()
 export class ReportsService {

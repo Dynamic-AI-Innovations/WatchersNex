@@ -19,6 +19,10 @@ import { MONITOR_POLICY } from './monitoring/policy.js';
 import { PUBLIC_ONLY, TargetPolicy } from './monitoring/ssrf.js';
 import { AlertPoliciesService } from './monitoring/alert-policies.service.js';
 import { ReportsService } from './monitoring/reports.service.js';
+import { DOMAIN_LOOKUP, DomainsService, publicTxtLookup, TxtLookup } from './monitoring/domains.service.js';
+import { MaintenanceService } from './monitoring/maintenance.service.js';
+import { OperationsController, PublicStatusController } from './monitoring/operations.controller.js';
+import { StatusPagesService } from './monitoring/status-pages.service.js';
 import { MembersService } from './tenancy/members.service.js';
 import { OrgsController } from './tenancy/orgs.controller.js';
 import { AccountController, InvitationsController, SettingsController } from './tenancy/settings.controller.js';
@@ -30,6 +34,8 @@ export interface AppOverrides {
   emailSender?: EmailSender;
   /** Tests allow loopback targets; production always uses PUBLIC_ONLY. */
   monitorPolicy?: TargetPolicy;
+  /** Tests answer DNS TXT lookups for domain verification themselves. */
+  domainLookup?: TxtLookup;
 }
 
 function emailSenderFor(config: AppConfig, logger: Logger): EmailSender {
@@ -46,7 +52,7 @@ export class AppModule {
       module: AppModule,
       global: true,
       imports: [DatabaseModule],
-      controllers: [HealthController, AuthController, AccountController, MfaController, OrgsController, SettingsController, InvitationsController, MonitoringController],
+      controllers: [HealthController, AuthController, AccountController, MfaController, OrgsController, SettingsController, InvitationsController, MonitoringController, OperationsController, PublicStatusController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
         { provide: LOGGER, useValue: logger },
@@ -62,6 +68,10 @@ export class AppModule {
         WorkspaceService,
         AlertPoliciesService,
         ReportsService,
+        DomainsService,
+        MaintenanceService,
+        StatusPagesService,
+        { provide: DOMAIN_LOOKUP, useValue: overrides.domainLookup ?? publicTxtLookup },
         { provide: MONITOR_POLICY, useValue: overrides.monitorPolicy ?? PUBLIC_ONLY },
       ],
       exports: [APP_CONFIG, LOGGER, EMAIL_SENDER, SECRET_BOX],

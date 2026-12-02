@@ -4,6 +4,7 @@ import { createDb } from './db/database.js';
 import { LogEmailSender } from './email/email.js';
 import { PostmarkEmailSender } from './email/postmark.js';
 import { MonitoringEngine } from './monitoring/engine.js';
+import { SecretBox } from './common/secret-box.js';
 
 /**
  * Check worker: a separate process from the API (ADR-001), so check load can
@@ -18,7 +19,8 @@ async function main(): Promise<void> {
     config.EMAIL_TRANSPORT === 'postmark'
       ? new PostmarkEmailSender(config.POSTMARK_SERVER_TOKEN as string, config.EMAIL_FROM)
       : new LogEmailSender(logger, config.EMAIL_LOG_LINKS);
-  const engine = new MonitoringEngine({ db, logger, email, region: config.PROBE_REGION, appBaseUrl: config.APP_BASE_URL });
+  const box = new SecretBox(config.DATA_ENCRYPTION_KEY);
+  const engine = new MonitoringEngine({ db, logger, email, box, region: config.PROBE_REGION, appBaseUrl: config.APP_BASE_URL });
 
   let stopping = false;
   const stop = () => {

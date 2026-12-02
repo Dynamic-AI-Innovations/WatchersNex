@@ -40,5 +40,6 @@ export function as(http: ReturnType<typeof request>, user: { cookie: string; csr
     patch: (path: string, body?: object) => http.patch(path).set('Cookie', user.cookie).set('X-CSRF-Token', user.csrf).send(body ?? {}),
     put: (path: string, body?: object) => http.put(path).set('Cookie', user.cookie).set('X-CSRF-Token', user.csrf).send(body ?? {}),
     delete: (path: string) => http.delete(path).set('Cookie', user.cookie).set('X-CSRF-Token', user.csrf),
+    // (supertest: chain .send(body) on delete() when a body is needed)
   };
 }

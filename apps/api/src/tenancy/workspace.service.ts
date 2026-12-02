@@ -17,6 +17,8 @@ export const updateOrgSchema = z
   .strict()
   .refine((v) => v.name !== undefined || v.timezone !== undefined, 'nothing to change');
 
+export const deleteOrgSchema = z.object({ confirmName: z.string().min(1).max(200) });
+
 export const auditQuerySchema = z.object({
   before: z.coerce.date().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -36,6 +38,33 @@ export class WorkspaceService {
         .executeTakeFirstOrThrow();
       await this.audit(tx, orgId, userId, 'organisation.update', meta, input);
       return org;
+    });
+  }
+
+  /**
+   * Deletes an organisation for everyone: checks stop, open incidents close,
+   * invitations go, alert rules and status pages switch off, and the address
+   * is freed. Records stay (marked deleted) for audit and recovery; permanent
+   * purge follows the data-retention policy. The owner must type the name.
+   */
+  async deleteOrg(orgId: string, userId: string, confirmName: string, meta: RequestMeta) {
+    await withTenant(this.db, orgId, async (tx) => {
+      const org = await tx.selectFrom('organisations').select(['name', 'slug']).where('id', '=', orgId).executeTakeFirstOrThrow();
+      if (confirmName.trim() !== org.name) {
+        throw new ProblemException(422, 'validation', 'Invalid request', 'Type the organisation name exactly to confirm.', [{ field: 'confirmName', message: 'does not match the organisation name' }]);
+      }
+      const now = new Date();
+      await tx.updateTable('monitors').set({ enabled: false, deleted_at: now }).where('deleted_at', 'is', null).execute();
+      await tx.updateTable('incidents').set({ status: 'resolved', resolved_at: now, resolved_by: userId }).where('status', '<>', 'resolved').execute();
+      await tx.deleteFrom('invitations').where('accepted_at', 'is', null).execute();
+      await tx.updateTable('alert_policies').set({ enabled: false }).execute();
+      await tx.updateTable('status_pages').set({ published: false }).execute();
+      await tx
+        .updateTable('organisations')
+        .set({ status: 'deleted', deleted_at: now, slug: `deleted-${orgId.slice(0, 8)}-${Date.now().toString(36)}` })
+        .where('id', '=', orgId)
+        .execute();
+      await this.audit(tx, orgId, userId, 'organisation.delete', meta, { name: org.name, slug: org.slug });
     });
   }
 

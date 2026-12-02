@@ -20,7 +20,11 @@ export interface CheckResult {
 }
 
 export interface HttpConfig {
-  method?: 'GET' | 'HEAD';
+  method?: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  /** Plain request headers (API monitors). Secret headers are merged in by the engine at check time. */
+  headers?: Record<string, string>;
+  body?: string;
+  bodyContentType?: string;
   timeoutMs?: number;
   followRedirects?: boolean;
   expectedStatus?: { min: number; max: number };
@@ -62,7 +66,13 @@ interface HopResponse {
   firstByte?: number;
 }
 
-function requestOnce(url: URL, address: string, family: 4 | 6, method: string, deadline: AbortSignal, wantBody: boolean, started: bigint): Promise<HopResponse> {
+interface Outgoing {
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+}
+
+function requestOnce(url: URL, address: string, family: 4 | 6, out: Outgoing, deadline: AbortSignal, wantBody: boolean, started: bigint): Promise<HopResponse> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const timings: { connect?: number; tls?: number; firstByte?: number } = {};
@@ -72,8 +82,9 @@ function requestOnce(url: URL, address: string, family: 4 | 6, method: string, d
         hostname: url.hostname.replace(/^\[|\]$/g, ''),
         port: url.port || undefined,
         path: `${url.pathname}${url.search}`,
-        method,
-        headers: { 'User-Agent': USER_AGENT, Accept: '*/*', 'Accept-Encoding': 'identity' },
+        method: out.method,
+        // Customer headers first, then ours: Accept-Encoding stays identity so bodies are readable.
+        headers: { 'User-Agent': USER_AGENT, Accept: '*/*', ...out.headers, 'Accept-Encoding': 'identity' },
         lookup: pinnedLookup(address, family),
         signal: deadline,
         agent: false, // never reuse a socket across checks
@@ -106,7 +117,7 @@ function requestOnce(url: URL, address: string, family: 4 | 6, method: string, d
       socket.once('secureConnect', () => (timings.tls = elapsed(started)));
     });
     req.on('error', reject);
-    req.end();
+    req.end(out.body);
   });
 }
 
@@ -130,6 +141,14 @@ export async function runHttpCheck(target: string, config: HttpConfig = {}, poli
   const expected = config.expectedStatus ?? { min: 200, max: 399 };
   const method = config.method ?? 'GET';
   const follow = config.followRedirects ?? true;
+  const outgoing: Outgoing = {
+    method,
+    headers: {
+      ...(config.headers ?? {}),
+      ...(config.body !== undefined ? { 'Content-Type': config.bodyContentType ?? 'application/json' } : {}),
+    },
+    body: config.body,
+  };
 
   let url: URL;
   try {
@@ -155,12 +174,13 @@ export async function runHttpCheck(target: string, config: HttpConfig = {}, poli
 
     let response: HopResponse;
     try {
-      response = await requestOnce(url, pinned.address, pinned.family, method, deadline, Boolean(config.keyword), started);
+      response = await requestOnce(url, pinned.address, pinned.family, outgoing, deadline, Boolean(config.keyword), started);
     } catch (error) {
       return { outcome: 'down', ...classifyNetworkError(error, deadline), latencyMs: elapsed(started), finalUrl: url.toString() };
     }
 
-    if (follow && REDIRECTS.has(response.statusCode) && response.location) {
+    // Only GET and HEAD follow redirects: a state-changing request is never re-sent elsewhere.
+    if (follow && (method === 'GET' || method === 'HEAD') && REDIRECTS.has(response.statusCode) && response.location) {
       if (hop + 1 > MAX_REDIRECTS) {
         return { outcome: 'down', failureClass: 'status', statusCode: response.statusCode, latencyMs: elapsed(started), message: `More than ${MAX_REDIRECTS} redirects.` };
       }

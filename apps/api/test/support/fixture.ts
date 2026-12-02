@@ -10,6 +10,8 @@ export interface Fixture {
   delayMs: number;
   redirectTo?: string;
   hits: number;
+  /** The most recent request, as received. */
+  last?: { method: string; headers: http.IncomingHttpHeaders; body: string };
   close(): Promise<void>;
 }
 
@@ -17,6 +19,11 @@ export async function startFixture(): Promise<Fixture> {
   const fixture = { status: 200, body: 'ok WatchersNex fixture', delayMs: 0, hits: 0 } as Fixture;
   const server = http.createServer((req, res) => {
     fixture.hits += 1;
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      fixture.last = { method: req.method ?? '', headers: req.headers, body: Buffer.concat(chunks).toString('utf8') };
+    });
     setTimeout(() => {
       if (fixture.redirectTo && req.url === '/') {
         res.writeHead(302, { Location: fixture.redirectTo });

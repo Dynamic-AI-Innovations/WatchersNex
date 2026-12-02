@@ -61,6 +61,7 @@ export interface Database {
     plan_id: string;
     status: Generated<string>;
     created_at: Generated<Date>;
+    deleted_at: Date | null;
   };
   memberships: {
     organisation_id: string;
@@ -159,6 +160,47 @@ export interface Database {
     member_ids: Generated<string[]>;
     external_emails: Generated<string[]>;
     enabled: Generated<boolean>;
+    created_by: string;
+    created_at: Generated<Date>;
+    updated_at: Generated<Date>;
+  };
+  domain_verifications: {
+    id: string;
+    organisation_id: string;
+    domain: string;
+    token: string;
+    verified_at: Date | null;
+    last_checked_at: Date | null;
+    created_by: string;
+    created_at: Generated<Date>;
+  };
+  monitor_secrets: {
+    id: string;
+    organisation_id: string;
+    monitor_id: string;
+    header_name: string;
+    ciphertext: Buffer;
+    created_at: Generated<Date>;
+  };
+  maintenance_windows: {
+    id: string;
+    organisation_id: string;
+    name: string;
+    starts_at: Date;
+    ends_at: Date;
+    monitor_ids: Generated<string[]>;
+    created_by: string;
+    created_at: Generated<Date>;
+    cancelled_at: Date | null;
+  };
+  status_pages: {
+    id: string;
+    organisation_id: string;
+    slug: string;
+    title: string;
+    description: string | null;
+    monitor_ids: Generated<string[]>;
+    published: Generated<boolean>;
     created_by: string;
     created_at: Generated<Date>;
     updated_at: Generated<Date>;

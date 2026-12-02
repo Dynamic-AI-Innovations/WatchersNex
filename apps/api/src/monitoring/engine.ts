@@ -6,6 +6,7 @@ import type { EmailSender } from '../email/email.js';
 import { resolveRecipients } from './alert-policies.service.js';
 import { CheckResult, runDnsCheck, runHttpCheck, runSslCheck } from './checks.js';
 import { evaluate, MonitorState, severityFor } from './evaluator.js';
+import type { SecretBox } from '../common/secret-box.js';
 import { PUBLIC_ONLY, TargetPolicy } from './ssrf.js';
 
 export interface DueMonitor {
@@ -26,6 +27,8 @@ export interface EngineOptions {
   region: string;
   appBaseUrl: string;
   policy?: TargetPolicy;
+  /** Decrypts API monitors' secret headers at check time. */
+  box?: SecretBox;
   /** Delay before the local retry of a failed check (Section 7: 15 s). */
   retryDelayMs?: number;
   concurrency?: number;
@@ -84,17 +87,38 @@ export class MonitoringEngine {
     }
   }
 
-  private check(monitor: DueMonitor): Promise<CheckResult> {
+  private async check(monitor: DueMonitor): Promise<CheckResult> {
     const config = monitor.config ?? {};
     switch (monitor.type) {
       case 'http':
-      case 'api':
         return runHttpCheck(monitor.target, config, this.policy);
+      case 'api': {
+        let secretHeaders: Record<string, string>;
+        try {
+          secretHeaders = await this.secretHeaders(monitor);
+        } catch (error) {
+          this.options.logger.error({ err: error, monitorId: monitor.id }, 'secret headers could not be decrypted');
+          return { outcome: 'down', failureClass: 'error', latencyMs: 0, message: 'Secret headers could not be read. Re-enter them on the service.' };
+        }
+        const base = config as { headers?: Record<string, string> };
+        return runHttpCheck(monitor.target, { ...config, headers: { ...(base.headers ?? {}), ...secretHeaders } }, this.policy);
+      }
       case 'ssl':
         return runSslCheck(monitor.target, config, this.policy);
       case 'dns':
         return runDnsCheck(monitor.target, config);
     }
+  }
+
+  /** Secret header values exist only in memory for the duration of a check. */
+  private async secretHeaders(monitor: DueMonitor): Promise<Record<string, string>> {
+    const rows = await withTenant(this.options.db, monitor.organisation_id, (tx) =>
+      tx.selectFrom('monitor_secrets').select(['header_name', 'ciphertext']).where('monitor_id', '=', monitor.id).execute(),
+    );
+    if (!rows.length) return {};
+    if (!this.options.box) throw new Error('no encryption key configured');
+    const box = this.options.box;
+    return Object.fromEntries(rows.map((r) => [r.header_name, box.open(r.ciphertext, `monitor-secret:${monitor.id}:${r.header_name.toLowerCase()}`).toString('utf8')]));
   }
 
   private async record(monitor: DueMonitor, attempts: Attempt[]): Promise<void> {
@@ -134,7 +158,7 @@ export class MonitoringEngine {
         .executeTakeFirstOrThrow();
       if (current.state === 'paused') return undefined;
 
-      const { next, action } = evaluate(
+      const evaluation = evaluate(
         {
           state: current.state as MonitorState,
           consecutiveFailures: current.consecutive_failures,
@@ -144,6 +168,13 @@ export class MonitoringEngine {
         final.result.outcome,
         attempts[0]!.checkedAt,
       );
+      let { next, action } = evaluation;
+      // Planned maintenance (FR-019): keep checking and recording, but don't open
+      // an incident. Still failing once the window ends, it opens on the next check.
+      if (action === 'open-incident' && (await this.inMaintenance(tx, monitor.id))) {
+        action = 'none';
+        next = { ...next, state: 'suspected' };
+      }
 
       let incidentId = current.open_incident_id;
       let event: { kind: 'opened' | 'resolved'; incidentId: string; number: number; title: string; severity: string; startedAt: Date } | undefined;
@@ -213,6 +244,19 @@ export class MonitoringEngine {
     });
 
     if (notify) await this.sendIncidentEmails(monitor, notify.event, notify.recipients, notify.result);
+  }
+
+  private async inMaintenance(tx: Tx, monitorId: string): Promise<boolean> {
+    const now = new Date();
+    const row = await tx
+      .selectFrom('maintenance_windows')
+      .select('id')
+      .where('cancelled_at', 'is', null)
+      .where('starts_at', '<=', now)
+      .where('ends_at', '>', now)
+      .where((eb) => eb.or([eb(sql`cardinality(monitor_ids)`, '=', 0), eb(sql`${monitorId}::uuid`, '=', sql`ANY(monitor_ids)`)]))
+      .executeTakeFirst();
+    return Boolean(row);
   }
 
   private async monitorName(tx: Tx, monitorId: string): Promise<string> {

@@ -3,9 +3,11 @@ import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { ProblemException } from '../common/problem.filter.js';
+import { SECRET_BOX, SecretBox } from '../common/secret-box.js';
 import { Db, isUuid, Tx, withTenant } from '../db/database.js';
 import { DB } from '../db/database.module.js';
 import type { RequestMeta } from '../identity/auth.service.js';
+import { DomainsService, hostCovered } from './domains.service.js';
 import { MONITOR_POLICY } from './policy.js';
 import { parseTargetUrl, resolveTarget, TargetPolicy, TargetRejected } from './ssrf.js';
 
@@ -23,6 +25,32 @@ const httpConfig = z
     keyword: z.string().trim().min(1).max(200).optional(),
   })
   .strict();
+/* API monitors: method, headers, body and secret headers (FR-005, D-09). */
+const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+const RESERVED_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'keep-alive', 'expect']);
+const headerName = z
+  .string()
+  .trim()
+  .regex(HEADER_NAME, 'is not a valid header name')
+  .refine((n) => !RESERVED_HEADERS.has(n.toLowerCase()) && !n.toLowerCase().startsWith('proxy-'), 'is set by WatchersNex and cannot be changed');
+const singleLine = (max: number) => z.string().max(max).refine((v) => !/[\r\n]/.test(v), 'must be a single line');
+const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+const apiConfig = httpConfig
+  .extend({
+    method: z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']).default('GET'),
+    headers: z.record(headerName, singleLine(1024)).refine((h) => Object.keys(h).length <= 20, 'at most 20 headers').default({}),
+    body: z.string().max(16_384).optional(),
+    bodyContentType: singleLine(100).default('application/json'),
+  })
+  .strict()
+  .refine((c) => c.body === undefined || ['POST', 'PUT', 'PATCH'].includes(c.method), { message: 'only POST, PUT and PATCH requests can have a body', path: ['body'] });
+
+export const secretHeadersSchema = z
+  .array(z.object({ name: headerName, value: singleLine(4096).pipe(z.string().min(1)) }))
+  .max(10)
+  .refine((list) => new Set(list.map((h) => h.name.toLowerCase())).size === list.length, 'each secret header name can appear once');
+
 const sslConfig = z.object({ warnDays: z.number().int().min(1).max(90).default(14) }).strict();
 const dnsConfig = z
   .object({
@@ -41,7 +69,10 @@ const hostname = z.string().trim().toLowerCase().regex(HOSTNAME, 'enter a host n
 
 export const createMonitorSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('http'), target: z.string().trim().max(2048), config: httpConfig.default({} as never), authorisationAttested: attested, ...common }),
-  z.object({ type: z.literal('api'), target: z.string().trim().max(2048), config: httpConfig.default({} as never), authorisationAttested: attested, ...common }),
+  z.object({
+    type: z.literal('api'), target: z.string().trim().max(2048), config: apiConfig.default({} as never),
+    secretHeaders: secretHeadersSchema.default([]), authorisationAttested: attested, ...common,
+  }),
   z.object({ type: z.literal('ssl'), target: hostname, config: sslConfig.default({} as never), authorisationAttested: attested, ...common }),
   z.object({ type: z.literal('dns'), target: hostname, config: dnsConfig.default({} as never), authorisationAttested: attested, ...common }),
 ]);
@@ -52,6 +83,8 @@ export const updateMonitorSchema = z
     intervalSeconds: common.intervalSeconds.optional(),
     criticality: z.enum(['critical', 'standard', 'low']).optional(),
     config: z.record(z.string(), z.unknown()).optional(),
+    /** Replaces every secret header when present; omit to keep them, send [] to remove all. */
+    secretHeaders: secretHeadersSchema.optional(),
   })
   .strict();
 
@@ -66,7 +99,34 @@ export class MonitorsService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(MONITOR_POLICY) private readonly policy: TargetPolicy,
+    @Inject(SECRET_BOX) private readonly box: SecretBox,
   ) {}
+
+  /** State-changing requests only to hosts on a verified domain (D-09). */
+  private async assertMethodAllowed(tx: Tx, target: string, method: string | undefined): Promise<void> {
+    if (!method || !STATE_CHANGING.has(method)) return;
+    const host = parseTargetUrl(target).hostname;
+    if (!hostCovered(host, await DomainsService.verifiedDomains(tx))) {
+      throw new ProblemException(422, 'domain-not-verified', 'Domain not verified', `${method} checks can only be sent to a domain your organisation has verified. Verify ${host} (or its parent domain) under Settings → Domains first.`, [
+        { field: 'config.method', message: 'needs a verified domain' },
+      ]);
+    }
+  }
+
+  /** Stores secret headers encrypted, bound to the monitor and header name. */
+  private async replaceSecrets(tx: Tx, orgId: string, monitorId: string, secrets: Array<{ name: string; value: string }>, plainHeaders: Record<string, string>) {
+    const plain = new Set(Object.keys(plainHeaders).map((h) => h.toLowerCase()));
+    if (secrets.some((s) => plain.has(s.name.toLowerCase()))) {
+      throw new ProblemException(422, 'validation', 'Invalid request', 'A header can be plain or secret, not both.', [{ field: 'secretHeaders', message: 'repeats a plain header' }]);
+    }
+    await tx.deleteFrom('monitor_secrets').where('monitor_id', '=', monitorId).execute();
+    for (const s of secrets) {
+      await tx
+        .insertInto('monitor_secrets')
+        .values({ id: randomUUID(), organisation_id: orgId, monitor_id: monitorId, header_name: s.name, ciphertext: this.box.seal(s.value, `monitor-secret:${monitorId}:${s.name.toLowerCase()}`) })
+        .execute();
+    }
+  }
 
   /** Rejects private or invalid targets at save time, so users get immediate feedback. */
   private async assertTargetAllowed(type: CreateMonitor['type'], target: string): Promise<void> {
@@ -118,7 +178,15 @@ export class MonitorsService {
         })
         .execute();
       await tx.insertInto('monitor_states').values({ monitor_id: id, organisation_id: orgId }).execute();
-      await this.audit(tx, orgId, userId, 'monitor.create', id, meta, { name: input.name, type: input.type, target: input.target });
+      if (input.type === 'api') {
+        await this.assertMethodAllowed(tx, input.target, input.config.method);
+        if (input.secretHeaders.length) await this.replaceSecrets(tx, orgId, id, input.secretHeaders, input.config.headers);
+      }
+      // Secret values never reach the audit log; only their names do.
+      await this.audit(tx, orgId, userId, 'monitor.create', id, meta, {
+        name: input.name, type: input.type, target: input.target,
+        ...(input.type === 'api' ? { secretHeaders: input.secretHeaders.map((h) => h.name) } : {}),
+      });
       return this.getOne(tx, id);
     });
   }
@@ -127,7 +195,8 @@ export class MonitorsService {
     return withTenant(this.db, orgId, async (tx) => {
       const rows = await this.baseQuery(tx).where('m.deleted_at', 'is', null).orderBy('m.name').execute();
       const uptime = await this.uptime24h(tx);
-      return rows.map((r) => ({ ...this.shape(r), checksPassed24h: uptime.get(r.id) ?? null }));
+      const extras = await this.extras(tx, rows.map((r) => r.id));
+      return rows.map((r) => ({ ...this.shape(r), ...extras(r.id), checksPassed24h: uptime.get(r.id) ?? null }));
     });
   }
 
@@ -169,11 +238,14 @@ export class MonitorsService {
   async update(orgId: string, userId: string, monitorId: string, input: z.infer<typeof updateMonitorSchema>, meta: RequestMeta) {
     if (!isUuid(monitorId)) throw notFound();
     return withTenant(this.db, orgId, async (tx) => {
-      const existing = await tx.selectFrom('monitors').select(['type', 'config']).where('id', '=', monitorId).where('deleted_at', 'is', null).executeTakeFirst();
+      const existing = await tx.selectFrom('monitors').select(['type', 'target', 'config']).where('id', '=', monitorId).where('deleted_at', 'is', null).executeTakeFirst();
       if (!existing) throw notFound();
+      if (input.secretHeaders && existing.type !== 'api') {
+        throw new ProblemException(422, 'validation', 'Invalid request', 'Only API monitors can have secret headers.', [{ field: 'secretHeaders', message: 'is only for API monitors' }]);
+      }
       let config: unknown;
       if (input.config) {
-        const schema = existing.type === 'ssl' ? sslConfig : existing.type === 'dns' ? dnsConfig : httpConfig;
+        const schema = existing.type === 'ssl' ? sslConfig : existing.type === 'dns' ? dnsConfig : existing.type === 'api' ? apiConfig : httpConfig;
         // Merge onto the saved settings; an explicit null removes a setting (e.g. clearing the keyword).
         const merged: Record<string, unknown> = { ...(existing.config as object), ...input.config };
         for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
@@ -182,6 +254,11 @@ export class MonitorsService {
           throw new ProblemException(422, 'validation', 'Invalid request', 'One or more fields are invalid.', parsed.error.issues.map((i) => ({ field: `config.${i.path.join('.')}`, message: i.message })));
         }
         config = parsed.data;
+      }
+      if (existing.type === 'api') {
+        const effective = (config ?? existing.config) as { method?: string; headers?: Record<string, string> };
+        await this.assertMethodAllowed(tx, existing.target, effective.method);
+        if (input.secretHeaders) await this.replaceSecrets(tx, orgId, monitorId, input.secretHeaders, effective.headers ?? {});
       }
       if (input.intervalSeconds) {
         const limits = await this.planLimits(tx, orgId);
@@ -200,7 +277,9 @@ export class MonitorsService {
         })
         .where('id', '=', monitorId)
         .execute();
-      await this.audit(tx, orgId, userId, 'monitor.update', monitorId, meta, input);
+      // Never write secret values to the audit log: record which header names changed, nothing more.
+      const { secretHeaders, ...rest } = input;
+      await this.audit(tx, orgId, userId, 'monitor.update', monitorId, meta, { ...rest, ...(secretHeaders ? { secretHeaders: secretHeaders.map((h) => h.name) } : {}) });
       return this.getOne(tx, monitorId);
     });
   }
@@ -313,7 +392,26 @@ export class MonitorsService {
   private async getOne(tx: Tx, monitorId: string) {
     const row = await this.baseQuery(tx).where('m.id', '=', monitorId).where('m.deleted_at', 'is', null).executeTakeFirst();
     if (!row) throw notFound();
-    return this.shape(row);
+    return { ...this.shape(row), ...(await this.extras(tx, [monitorId]))(monitorId) };
+  }
+
+  /** Secret header names (never values) and whether a maintenance window covers the monitor now. */
+  private async extras(tx: Tx, monitorIds: string[]) {
+    if (!monitorIds.length) return () => ({ secretHeaderNames: [] as string[], inMaintenance: false });
+    const secrets = await tx.selectFrom('monitor_secrets').select(['monitor_id', 'header_name']).where('monitor_id', 'in', monitorIds).orderBy('header_name').execute();
+    const windows = await tx
+      .selectFrom('maintenance_windows')
+      .select('monitor_ids')
+      .where('cancelled_at', 'is', null)
+      .where('starts_at', '<=', new Date())
+      .where('ends_at', '>', new Date())
+      .execute();
+    const allCovered = windows.some((w) => w.monitor_ids.length === 0);
+    const covered = new Set(windows.flatMap((w) => w.monitor_ids));
+    return (id: string) => ({
+      secretHeaderNames: secrets.filter((s) => s.monitor_id === id).map((s) => s.header_name),
+      inMaintenance: allCovered || covered.has(id),
+    });
   }
 
   private shape(r: Awaited<ReturnType<ReturnType<MonitorsService['baseQuery']>['executeTakeFirstOrThrow']>>) {
