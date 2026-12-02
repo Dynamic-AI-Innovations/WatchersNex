@@ -14,6 +14,7 @@ import {
   ResetPasswordPage,
   SignInPage,
   SignUpPage,
+  TwoFactorPage,
   VerifyEmailPage,
 } from './pages/auth';
 import { AccountPage } from './pages/account';
@@ -32,6 +33,10 @@ function RequireSession({ children }: { children: ReactNode }) {
   const session = useSession();
   if (session.status === 'loading') return <div className="center-screen">Loading…</div>;
   if (session.status === 'error' && session.error) return <div className="center-screen"><ProblemNotice error={session.error} /></div>;
+  if (session.status === 'mfa-pending') {
+    const here = `${window.location.pathname}${window.location.search}`;
+    return <Navigate to={`/two-factor?next=${encodeURIComponent(here)}`} replace />;
+  }
   if (session.status !== 'signed-in') return <Navigate to="/sign-in" replace />;
   return <>{children}</>;
 }
@@ -64,6 +69,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/sign-in" element={<GuestOnly><SignInPage /></GuestOnly>} />
           <Route path="/sign-up" element={<GuestOnly><SignUpPage /></GuestOnly>} />
           <Route path="/check-email" element={<CheckEmailPage />} />
+          <Route path="/two-factor" element={<TwoFactorPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/forgot-password" element={<GuestOnly><ForgotPasswordPage /></GuestOnly>} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />

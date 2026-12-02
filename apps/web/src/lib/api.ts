@@ -144,6 +144,7 @@ export interface IncidentSummary {
   monitorId: string;
   monitorName: string;
   acknowledgedByName: string | null;
+  assigneeName: string | null;
 }
 
 export interface IncidentDetail {
@@ -159,6 +160,8 @@ export interface IncidentDetail {
   monitor_id: string;
   monitorName: string;
   monitorTarget: string;
+  assignee_id: string | null;
+  assigneeName: string | null;
   durationSeconds: number;
   timeline: Array<{ id: string; type: string; occurred_at: string; details: Record<string, unknown>; actorName: string | null }>;
 }
@@ -243,7 +246,13 @@ export const api = {
   register: (input: { email: string; name: string; password: string }) => request<void>('POST', '/auth/register', input),
   verifyEmail: (token: string) => request<void>('POST', '/auth/verify-email', { token }),
   resendVerification: (email: string) => request<void>('POST', '/auth/verify-email/resend', { email }),
-  login: (input: { email: string; password: string }) => request<{ user: User }>('POST', '/auth/login', input),
+  login: (input: { email: string; password: string }) => request<{ user: User; mfaRequired: boolean }>('POST', '/auth/login', input),
+  verifyMfa: (input: { code?: string; recoveryCode?: string }) => request<void>('POST', '/auth/mfa/verify', input),
+  mfaStatus: () => request<{ enabled: boolean; enabledAt: string | null; recoveryCodesRemaining: number }>('GET', '/me/mfa'),
+  mfaSetup: () => request<{ secret: string; otpauthUri: string }>('POST', '/me/mfa/setup'),
+  mfaConfirm: (code: string) => request<{ recoveryCodes: string[] }>('POST', '/me/mfa/confirm', { code }),
+  mfaDisable: (password: string) => request<void>('POST', '/me/mfa/disable', { password }),
+  mfaRegenerate: (password: string) => request<{ recoveryCodes: string[] }>('POST', '/me/mfa/recovery-codes', { password }),
   logout: () => request<void>('POST', '/auth/logout'),
   forgotPassword: (email: string) => request<void>('POST', '/auth/password/forgot', { email }),
   resetPassword: (token: string, password: string) => request<void>('POST', '/auth/password/reset', { token, password }),
@@ -263,6 +272,8 @@ export const api = {
   incident: (orgId: string, id: string) => request<IncidentDetail>('GET', `/orgs/${orgId}/incidents/${id}`),
   acknowledge: (orgId: string, id: string) => request<IncidentDetail>('POST', `/orgs/${orgId}/incidents/${id}/acknowledge`),
   resolve: (orgId: string, id: string) => request<IncidentDetail>('POST', `/orgs/${orgId}/incidents/${id}/resolve`),
+  assignIncident: (orgId: string, id: string, userId: string | null) => request<IncidentDetail>('POST', `/orgs/${orgId}/incidents/${id}/assign`, { userId }),
+  setIncidentSeverity: (orgId: string, id: string, severity: Severity) => request<IncidentDetail>('PATCH', `/orgs/${orgId}/incidents/${id}`, { severity }),
   addNote: (orgId: string, id: string, text: string) => request<IncidentDetail>('POST', `/orgs/${orgId}/incidents/${id}/notes`, { text }),
 
   updateOrg: (orgId: string, input: { name?: string; timezone?: string }) => request<Organisation>('PATCH', `/orgs/${orgId}`, input),

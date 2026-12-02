@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import QRCode from 'qrcode';
+import { useEffect, useState } from 'react';
 import { Field, Notice, ProblemNotice, useSubmit } from '../components/ui';
-import { api } from '../lib/api';
+import { usePolling } from '../components/status';
+import { api, ApiError } from '../lib/api';
 import { useSession } from '../lib/session';
 
 export function AccountPage() {
@@ -45,10 +47,93 @@ export function AccountPage() {
         </form>
       </section>
 
-      <section className="panel section">
-        <h2>Two-factor sign-in</h2>
-        <p className="muted">An authenticator-app code at sign-in (TOTP). Being built next; required for owners before general availability.</p>
-      </section>
+      <TwoFactorSettings />
     </>
+  );
+}
+
+function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+  const text = `WatchersNex recovery codes (each works once)\n\n${codes.join('\n')}\n`;
+  return (
+    <div className="form">
+      <Notice kind="info" title="Save these recovery codes now">
+        If you lose your phone, each code signs you in once. They won't be shown again.
+      </Notice>
+      <ol className="codes">{codes.map((c) => <li key={c} className="mono">{c}</li>)}</ol>
+      <div className="actions">
+        <button type="button" className="button button--secondary" onClick={() => void navigator.clipboard?.writeText(text)}>Copy</button>
+        <a className="button button--secondary" href={`data:text/plain;charset=utf-8,${encodeURIComponent(text)}`} download="watchersnex-recovery-codes.txt">Download</a>
+        <button type="button" className="button button--primary" onClick={onDone}>I've saved them</button>
+      </div>
+    </div>
+  );
+}
+
+function TwoFactorSettings() {
+  const status = usePolling(() => api.mfaStatus(), [], 600_000);
+  const [setup, setSetup] = useState<{ secret: string; otpauthUri: string } | undefined>();
+  const [qr, setQr] = useState<string>('');
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [codes, setCodes] = useState<string[] | undefined>();
+  const [error, setError] = useState<ApiError | undefined>();
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (setup) void QRCode.toDataURL(setup.otpauthUri, { margin: 1, width: 192 }).then(setQr);
+  }, [setup]);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(undefined);
+    try { await fn(); } catch (e) { setError(e instanceof ApiError ? e : undefined); } finally { setBusy(false); }
+  };
+  const enabled = status.data?.enabled;
+
+  return (
+    <section className="panel form form--wide section">
+      <h2>Two-factor sign-in</h2>
+      {error && !error.fieldErrors.length && <ProblemNotice error={error} />}
+      {codes ? (
+        <RecoveryCodes codes={codes} onDone={() => { setCodes(undefined); setSetup(undefined); setPassword(''); void status.reload(); }} />
+      ) : !status.data ? (
+        <p aria-live="polite">Loading…</p>
+      ) : enabled ? (
+        <>
+          <p><span className="chip chip--good">On</span> A code from your authenticator app is needed at every sign-in. {status.data.recoveryCodesRemaining} recovery codes left.</p>
+          <Field label="Your password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} hint="Needed to change two-factor settings." error={error?.fieldError('password')} />
+          <div className="actions">
+            <button className="button button--secondary" disabled={busy || !password} onClick={() => run(async () => { setCodes((await api.mfaRegenerate(password)).recoveryCodes); })}>New recovery codes</button>
+            <button className="button button--danger" disabled={busy || !password} onClick={() => run(async () => {
+              if (!window.confirm('Turn off two-factor sign-in? Your account will be protected by your password alone.')) return;
+              await api.mfaDisable(password);
+              setPassword('');
+              await status.reload();
+            })}>Turn off</button>
+          </div>
+        </>
+      ) : setup ? (
+        <>
+          <ol className="steps">
+            <li>Open an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy…) and scan this code.</li>
+            <li>Then enter the 6-digit code it shows.</li>
+          </ol>
+          {qr && <img className="qr" src={qr} alt="QR code to add WatchersNex to your authenticator app" width={192} height={192} />}
+          <p className="muted small">Can't scan? Enter this key: <span className="mono">{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</span></p>
+          <form className="form" onSubmit={(e) => { e.preventDefault(); void run(async () => { setCodes((await api.mfaConfirm(code)).recoveryCodes); setCode(''); }); }}>
+            <Field label="6-digit code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} error={error?.fieldError('code')} />
+            <div className="actions">
+              <button className="button button--primary" disabled={busy || !code.trim()}>Turn on</button>
+              <button type="button" className="button button--secondary" onClick={() => setSetup(undefined)}>Cancel</button>
+            </div>
+          </form>
+        </>
+      ) : (
+        <>
+          <p className="muted">Protect your account with a code from your phone as well as your password. Turning it on signs you out on other devices.</p>
+          <div className="actions"><button className="button button--primary" disabled={busy} onClick={() => run(async () => setSetup(await api.mfaSetup()))}>Set up two-factor sign-in</button></div>
+        </>
+      )}
+    </section>
   );
 }

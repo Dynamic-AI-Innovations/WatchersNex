@@ -72,6 +72,7 @@ const EVENT_LABEL: Record<string, string> = {
   acknowledged: 'Acknowledged',
   note: 'Note',
   severity_changed: 'Severity changed',
+  assigned: 'Assignment',
   resolved: 'Resolved',
   reopened: 'Reopened',
 };
@@ -81,6 +82,8 @@ function describe(event: IncidentDetail['timeline'][number]): string {
   if (event.type === 'opened') return `${String(d.message ?? '')} Confirmed from ${String(d.region ?? 'the probe region')}.`;
   if (event.type === 'notified') return `Email to ${String(d.recipients ?? 0)} owner(s) and admin(s) (${d.event === 'resolved' ? 'recovery' : 'outage'}).`;
   if (event.type === 'note') return String(d.text ?? '');
+  if (event.type === 'assigned') return d.assigneeName ? `Assigned to ${String(d.assigneeName)}.` : 'Unassigned.';
+  if (event.type === 'severity_changed') return `${String(d.from ?? '').toUpperCase()} to ${String(d.to ?? '').toUpperCase()}.`;
   if (event.type === 'resolved') {
     if (d.automatic) return `Service recovered: ${String(d.message ?? 'two healthy checks in a row')}.`;
     return d.reason === 'monitor-deleted' ? 'Closed because the service was deleted.' : 'Resolved manually.';
@@ -92,6 +95,7 @@ export function IncidentDetailPage() {
   const { org, canRespond } = useOrg();
   const { incidentId = '' } = useParams();
   const { data, error, reload } = usePolling(() => api.incident(org.id, incidentId), [org.id, incidentId], 30_000);
+  const team = usePolling(() => api.members(org.id), [org.id], 300_000);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<ApiError | undefined>();
@@ -121,6 +125,7 @@ export function IncidentDetailPage() {
           <p>
             <Link to={`/o/${org.id}/services/${data.monitor_id}`}>{data.monitorName}</Link> · started {formatDateTime(data.started_at)} ·{' '}
             {data.status === 'resolved' ? `lasted ${formatDuration(data.durationSeconds)}` : `ongoing for ${formatDuration(data.durationSeconds)}`}
+            {' · '}{data.assigneeName ? `assigned to ${data.assigneeName}` : 'unassigned'}
           </p>
         </div>
         <div className="actions">
@@ -137,6 +142,27 @@ export function IncidentDetailPage() {
           )}
           <button className="button button--secondary" disabled={busy} onClick={() => act(() => api.resolve(org.id, data.id))}>Mark resolved</button>
           <span className="muted small">Incidents also resolve on their own after two healthy checks.</span>
+        </section>
+      )}
+
+      {canRespond && (
+        <section className="panel section incident-controls">
+          <div className="field">
+            <label htmlFor="assignee">Assigned to</label>
+            <select id="assignee" value={data.assignee_id ?? ''} disabled={busy || !team.data} onChange={(e) => act(() => api.assignIncident(org.id, data.id, e.target.value || null))}>
+              <option value="">Nobody</option>
+              {team.data?.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="severity">Severity</label>
+            <select id="severity" value={data.severity} disabled={busy} onChange={(e) => act(() => api.setIncidentSeverity(org.id, data.id, e.target.value as typeof data.severity))}>
+              <option value="sev1">SEV1 Critical</option>
+              <option value="sev2">SEV2 Major</option>
+              <option value="sev3">SEV3 Minor</option>
+              <option value="sev4">SEV4 Info</option>
+            </select>
+          </div>
         </section>
       )}
 

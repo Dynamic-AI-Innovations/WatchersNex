@@ -406,3 +406,13 @@ a:hover { text-decoration: underline; }
 }
 .sidebar__org select option { color: var(--graphite-900); }
 .sidebar__org select:focus-visible { box-shadow: var(--focus-ring); border-radius: 4px; outline: none; }
+
+.link-button { background: none; border: 0; padding: 0; font: inherit; font-weight: 500; color: var(--royal-600); cursor: pointer; }
+.link-button:hover { text-decoration: underline; }
+
+.codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-6); padding-left: var(--space-6); margin: 0; }
+.steps { margin: 0; padding-left: var(--space-6); display: grid; gap: var(--space-1); }
+.qr { border: 1px solid var(--border); border-radius: var(--radius); background: var(--white); }
+@media (max-width: 480px) { .codes { grid-template-columns: 1fr; } }
+
+.incident-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 260px)); gap: var(--space-4); }

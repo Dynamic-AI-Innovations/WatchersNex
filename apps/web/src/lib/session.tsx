@@ -2,7 +2,8 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useState 
 import { api, ApiError, OrgSummary, User } from './api';
 
 interface SessionState {
-  status: 'loading' | 'signed-out' | 'signed-in' | 'error';
+  /** mfa-pending: password accepted, two-factor code still needed. */
+  status: 'loading' | 'signed-out' | 'mfa-pending' | 'signed-in' | 'error';
   user?: User;
   organisations: OrgSummary[];
   error?: ApiError;
@@ -20,7 +21,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const me = await api.me();
       setState({ status: 'signed-in', user: me.user, organisations: me.organisations });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
+      if (error instanceof ApiError && error.status === 401 && error.code === 'mfa-required') {
+        setState({ status: 'mfa-pending', organisations: [] });
+      } else if (error instanceof ApiError && error.status === 401) {
         setState({ status: 'signed-out', organisations: [] });
       } else {
         setState({ status: 'error', organisations: [], error: error instanceof ApiError ? error : undefined });

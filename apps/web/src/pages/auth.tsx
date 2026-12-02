@@ -15,9 +15,10 @@ export function SignInPage() {
   const [resent, setResent] = useState(false);
   const { submit, pending, error } = useSubmit(
     () => api.login({ email, password }),
-    async () => {
+    async (result) => {
       await refresh();
-      navigate(next, { replace: true });
+      if (result.mfaRequired) navigate(`/two-factor?next=${encodeURIComponent(next)}`, { replace: true });
+      else navigate(next, { replace: true });
     },
   );
 
@@ -172,6 +173,60 @@ export function ResetPasswordPage() {
           <button className="button button--primary button--block" disabled={pending}>{pending ? 'Saving…' : 'Save new password'}</button>
         </form>
       )}
+    </AuthLayout>
+  );
+}
+
+/** Second step of sign-in for accounts with two-factor on. */
+export function TwoFactorPage() {
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const next = safeNext(params.get('next'));
+  const { refresh, signOut } = useSession();
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [value, setValue] = useState('');
+  const { submit, pending, error } = useSubmit(
+    () => api.verifyMfa(useRecovery ? { recoveryCode: value } : { code: value }),
+    async () => {
+      await refresh();
+      navigate(next, { replace: true });
+    },
+  );
+  const locked = error?.code === 'mfa-locked';
+
+  return (
+    <AuthLayout>
+      <h1>Two-factor sign-in</h1>
+      <p className="lede">
+        {useRecovery ? 'Enter one of the recovery codes you saved when you turned on two-factor sign-in. Each works once.' : 'Enter the 6-digit code from your authenticator app.'}
+      </p>
+      {locked ? (
+        <>
+          <Notice kind="error" title="Signed out">Too many wrong codes. Sign in again to get a fresh attempt.</Notice>
+          <p className="auth__alt"><Link to={`/sign-in?next=${encodeURIComponent(next)}`}>Sign in again</Link></p>
+        </>
+      ) : (
+        <form className="form" onSubmit={submit} noValidate>
+          {error && error.code !== 'invalid-code' && error.code !== 'validation' && <ProblemNotice error={error} />}
+          <Field
+            label={useRecovery ? 'Recovery code' : 'Authentication code'}
+            autoComplete="one-time-code"
+            inputMode={useRecovery ? 'text' : 'numeric'}
+            autoFocus
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder={useRecovery ? 'xxxx-xxxx-xxxx' : '123456'}
+            error={error?.fieldError('code') ?? error?.fieldError('recoveryCode')}
+          />
+          <button className="button button--primary button--block" disabled={pending || !value.trim()}>{pending ? 'Checking…' : 'Verify'}</button>
+          <button type="button" className="button button--secondary button--block" onClick={() => { setUseRecovery(!useRecovery); setValue(''); }}>
+            {useRecovery ? 'Use my authenticator app instead' : "I can't use my app: use a recovery code"}
+          </button>
+        </form>
+      )}
+      <p className="auth__alt">
+        <button type="button" className="link-button" onClick={async () => { await signOut(); navigate('/sign-in', { replace: true }); }}>Cancel and sign out</button>
+      </p>
     </AuthLayout>
   );
 }
