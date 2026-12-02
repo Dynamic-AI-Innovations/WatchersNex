@@ -282,11 +282,12 @@ a:hover { text-decoration: underline; }
 .chart__fail { stroke: var(--red-500); stroke-width: 2; opacity: 0.7; }
 
 .form--wide { max-width: 640px; }
-.field select, .note-form textarea {
+.field select, .note-form textarea, .field textarea, .header-rows__row input {
   font: inherit; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--white); color: var(--graphite-900); min-height: 40px;
 }
-.field select:focus, .note-form textarea:focus { outline: none; border-color: var(--royal-600); box-shadow: var(--focus-ring); }
+.field textarea { resize: vertical; }
+.field select:focus, .note-form textarea:focus, .field textarea:focus, .header-rows__row input:focus { outline: none; border-color: var(--royal-600); box-shadow: var(--focus-ring); }
 .choice { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--space-2); }
 .choice legend { font-weight: 500; margin-bottom: var(--space-2); }
 .choice__item { display: flex; gap: var(--space-2); align-items: center; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--white); cursor: pointer; font-weight: 500; }

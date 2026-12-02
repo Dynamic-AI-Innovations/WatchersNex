@@ -111,6 +111,9 @@ describe('domains, secrets, maintenance, status pages, organisation deletion', (
     const added = (await as(http, owner).post(`${base}/domains`, { domain: 'Example.com.' }).expect(201)).body;
     expect(added).toMatchObject({ domain: 'example.com', verified: false, record: { type: 'TXT', name: '_watchersnex-verify.example.com' } });
     await as(http, owner).post(`${base}/domains/${added.id}/verify`).expect(422);
+    // A failed check is still recorded, so the UI can say when it last looked.
+    const afterFailure = (await as(http, owner).get(`${base}/domains`).expect(200)).body.items.find((d: { id: string }) => d.id === added.id);
+    expect(afterFailure.lastCheckedAt).not.toBeNull();
     txt.set('_watchersnex-verify.example.com', [['wrong-value']]);
     await as(http, owner).post(`${base}/domains/${added.id}/verify`).expect(422);
     txt.set('_watchersnex-verify.example.com', [[added.record.value]]);

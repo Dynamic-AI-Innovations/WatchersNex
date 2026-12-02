@@ -87,19 +87,21 @@ export class DomainsService {
     } catch {
       found = false;
     }
-    return withTenant(this.db, orgId, async (tx) => {
-      const row = await tx
+    const row = await withTenant(this.db, orgId, async (tx) => {
+      const updated = await tx
         .updateTable('domain_verifications')
         .set({ last_checked_at: new Date(), ...(found ? { verified_at: record.verified_at ?? new Date() } : {}) })
         .where('id', '=', id)
         .returningAll()
         .executeTakeFirstOrThrow();
       if (found && !record.verified_at) await audit(tx, orgId, userId, 'domain.verify', id, meta, { domain: record.domain });
-      if (!found) {
-        throw new ProblemException(422, 'not-verified', 'Record not found yet', `We couldn't find the TXT record at ${RECORD_PREFIX}.${record.domain}. DNS changes can take a while to appear; try again in a few minutes.`);
-      }
-      return shape(row);
+      return updated;
     });
+    // Thrown after the commit: inside the transaction it rolled back last_checked_at.
+    if (!found) {
+      throw new ProblemException(422, 'not-verified', 'Record not found yet', `We couldn't find the TXT record at ${RECORD_PREFIX}.${record.domain}. DNS changes can take a while to appear; try again in a few minutes.`);
+    }
+    return shape(row);
   }
 
   async remove(orgId: string, userId: string, id: string, meta: RequestMeta) {
