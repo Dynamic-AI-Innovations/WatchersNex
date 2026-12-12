@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { RateLimiter } from '../common/rate-limit.js';
+import { RATE_LIMIT_STORE, RateLimiter, type RateLimitStore } from '../common/rate-limit.js';
 import { parseBody } from '../common/validation.js';
 import { APP_CONFIG, AppConfig } from '../config/config.js';
 import { ApiKeyAccess } from '../identity/api-keys.service.js';
@@ -120,14 +120,15 @@ export class PublicStatusController {
   constructor(
     private readonly statusPages: StatusPagesService,
     @Inject(APP_CONFIG) config: AppConfig,
+    @Inject(RATE_LIMIT_STORE) limits: RateLimitStore,
   ) {
     // Public pages get refreshed by many viewers; allow more than the auth limit.
-    this.limiter = new RateLimiter(Math.max(60, config.AUTH_RATE_LIMIT_PER_MINUTE * 6));
+    this.limiter = new RateLimiter(limits, 'public.status', Math.max(60, config.AUTH_RATE_LIMIT_PER_MINUTE * 6));
   }
 
   @Get(':slug')
   async view(@Param('slug') slug: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    this.limiter.consume(req.ip ?? 'unknown');
+    await this.limiter.consume(req.ip ?? 'unknown');
     const view = await this.statusPages.publicView(slug.toLowerCase());
     res.setHeader('Cache-Control', 'public, max-age=30');
     return view;

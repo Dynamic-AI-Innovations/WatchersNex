@@ -15,7 +15,7 @@ curl -H "Authorization: Bearer wnx_…" https://<api-host>/v1/orgs/<org-id>/moni
   the key.
 - Keys expire after the chosen number of days (default 90) and can be revoked
   at any time. Deleting the organisation revokes every key.
-- Limit: 600 requests a minute per key (per API instance).
+- Limit: 600 requests a minute per key, counted across all API instances.
 - Bearer requests need no CSRF token.
 
 Routes that accept keys:
@@ -29,7 +29,10 @@ Routes that accept keys:
 | Reports | `GET /reports/availability`, `GET /reports/availability.csv` |
 | Read only | `GET /domains`, `GET /status-pages` |
 
-All paths are under `/v1/orgs/:orgId`.
+All paths are under `/v1/orgs/:orgId`. The OpenAPI 3.1 description of these
+routes is at `GET /v1/openapi.json` (public, no key needed). Request bodies and
+query strings in it are generated from the API's own validation schemas;
+response bodies are described in words only.
 
 Keys are refused, whatever their role, on these routes:
 - account and sign-in
@@ -40,8 +43,41 @@ Keys are refused, whatever their role, on these routes:
 - API keys
 - organisation settings and deletion
 
-Known limitation: audit entries for actions taken with a key name the key's
-creator, not the key. The key's last use time and IP are recorded on the key.
+Audit: an action taken with a key is recorded with actor type `api_key`, the
+key's ID, and the key's creator as the actor. The audit log shows it as
+"<creator> via API key <name> <prefix>…". The key's last use time and IP are
+also recorded on the key.
+
+## Rate limits
+
+All rate limits (sign-in, sign-up, password reset, invitations, public status
+pages, heartbeat pings and API keys) are counted in Postgres, so they hold
+across every API instance. Only a SHA-256 hash of the scope and the address or
+key ID is stored, in one-minute windows deleted after a day. Going over a limit
+returns 429 with a problem-details body.
+
+## Public status pages
+
+`GET /v1/public/status/:slug` returns, for a published page only:
+- `services`: name, current status and 30 days of daily availability
+- `activeIncidents`: service name, start time and whether it is acknowledged
+- `maintenance`: windows in progress or starting within 14 days that cover a
+  listed service or all services: name, start, end, `inProgress`, and the
+  listed services affected (`null` means all)
+- `history`: incidents on listed services resolved in the last 14 days:
+  service, start, end and duration
+
+It never includes targets, error messages, incident titles, IDs, or anything
+about services not on the page. Maintenance window **names** are public on
+pages covering the window, so do not put internal detail in them.
+
+## Data retention
+
+The worker deletes, once an hour:
+- sessions 30 days after they expire or are revoked
+- email verification and password reset tokens 7 days after expiry or use
+- invitations 30 days after expiry, or 90 days after acceptance
+- rate-limit counters after a day
 
 ## Alert channels
 

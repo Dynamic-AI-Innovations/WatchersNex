@@ -2,7 +2,7 @@ import { Controller, Get, HttpCode, Inject, Param, Post, Req, Res } from '@nestj
 import type { Request, Response } from 'express';
 import { sql } from 'kysely';
 import { ProblemException } from '../common/problem.filter.js';
-import { RateLimiter } from '../common/rate-limit.js';
+import { RATE_LIMIT_STORE, RateLimiter, type RateLimitStore } from '../common/rate-limit.js';
 import { Db, withAppRole } from '../db/database.js';
 import { DB } from '../db/database.module.js';
 
@@ -17,11 +17,17 @@ const TOKEN = /^[A-Za-z0-9_-]{32,64}$/;
 @Controller('heartbeat')
 export class HeartbeatController {
   /** Per token: a job pinging more than once a second is misconfigured. */
-  private readonly perToken = new RateLimiter(60);
+  private readonly perToken: RateLimiter;
   /** Per address: bounds token guessing from one source. */
-  private readonly perIp = new RateLimiter(600);
+  private readonly perIp: RateLimiter;
 
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(RATE_LIMIT_STORE) limits: RateLimitStore,
+  ) {
+    this.perToken = new RateLimiter(limits, 'heartbeat.token', 60);
+    this.perIp = new RateLimiter(limits, 'heartbeat.ip', 600);
+  }
 
   @Get(':token')
   pingGet(@Param('token') token: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
@@ -46,9 +52,9 @@ export class HeartbeatController {
   }
 
   private async record(token: string, failed: boolean, req: Request, res: Response) {
-    this.perIp.consume(req.ip ?? 'unknown');
+    await this.perIp.consume(req.ip ?? 'unknown');
     if (!TOKEN.test(token)) throw notFound();
-    this.perToken.consume(token);
+    await this.perToken.consume(token);
     const found = await withAppRole(this.db, async (tx) =>
       (await sql<{ ok: boolean }>`SELECT wnx_record_heartbeat(${token}, ${failed}) AS ok`.execute(tx)).rows[0]?.ok === true,
     );

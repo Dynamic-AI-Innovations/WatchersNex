@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { RateLimiter } from '../common/rate-limit.js';
+import { RATE_LIMIT_STORE, RateLimiter, type RateLimitStore } from '../common/rate-limit.js';
 import { parseBody } from '../common/validation.js';
 import { APP_CONFIG, AppConfig } from '../config/config.js';
 import { OrgsService } from '../tenancy/orgs.service.js';
@@ -31,21 +31,22 @@ export class AuthController {
     private readonly orgs: OrgsService,
     private readonly mfa: MfaService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(RATE_LIMIT_STORE) limits: RateLimitStore,
   ) {
     const perMinute = config.AUTH_RATE_LIMIT_PER_MINUTE;
     this.limiters = {
-      register: new RateLimiter(perMinute),
-      login: new RateLimiter(perMinute),
-      verify: new RateLimiter(perMinute),
-      forgot: new RateLimiter(perMinute),
-      reset: new RateLimiter(perMinute),
+      register: new RateLimiter(limits, 'auth.register', perMinute),
+      login: new RateLimiter(limits, 'auth.login', perMinute),
+      verify: new RateLimiter(limits, 'auth.verify', perMinute),
+      forgot: new RateLimiter(limits, 'auth.forgot', perMinute),
+      reset: new RateLimiter(limits, 'auth.reset', perMinute),
     };
   }
 
   @Post('auth/register')
   @HttpCode(202)
   async register(@Body() body: unknown, @Req() req: Request) {
-    this.limiters.register.consume(req.ip ?? 'unknown');
+    await this.limiters.register.consume(req.ip ?? 'unknown');
     await this.auth.register(parseBody(registerSchema, body), requestMeta(req));
     return ACCEPTED;
   }
@@ -53,14 +54,14 @@ export class AuthController {
   @Post('auth/verify-email')
   @HttpCode(204)
   async verifyEmail(@Body() body: unknown, @Req() req: Request): Promise<void> {
-    this.limiters.verify.consume(req.ip ?? 'unknown');
+    await this.limiters.verify.consume(req.ip ?? 'unknown');
     await this.auth.verifyEmail(parseBody(tokenSchema, body).token, requestMeta(req));
   }
 
   @Post('auth/verify-email/resend')
   @HttpCode(202)
   async resendVerification(@Body() body: unknown, @Req() req: Request) {
-    this.limiters.verify.consume(req.ip ?? 'unknown');
+    await this.limiters.verify.consume(req.ip ?? 'unknown');
     await this.auth.resendVerification(parseBody(emailOnlySchema, body).email);
     return ACCEPTED;
   }
@@ -68,7 +69,7 @@ export class AuthController {
   @Post('auth/login')
   @HttpCode(200)
   async login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    this.limiters.login.consume(req.ip ?? 'unknown');
+    await this.limiters.login.consume(req.ip ?? 'unknown');
     const result = await this.auth.login(parseBody(loginSchema, body), requestMeta(req));
     setSessionCookies(res, this.config, result.sessionToken, result.csrfToken);
     // With two-factor on, the cookies carry a pending session; the client must call /auth/mfa/verify next.
@@ -89,7 +90,7 @@ export class AuthController {
   @UseGuards(AuthGuard)
   @AllowMfaPending()
   async verifyMfa(@CurrentSession() session: ResolvedSession, @Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
-    this.limiters.login.consume(req.ip ?? 'unknown');
+    await this.limiters.login.consume(req.ip ?? 'unknown');
     const rotated = await this.mfa.verifyLogin(session, parseBody(verifySchema, body), requestMeta(req));
     setSessionCookies(res, this.config, rotated.sessionToken, rotated.csrfToken);
   }
@@ -97,7 +98,7 @@ export class AuthController {
   @Post('auth/password/forgot')
   @HttpCode(202)
   async forgot(@Body() body: unknown, @Req() req: Request) {
-    this.limiters.forgot.consume(req.ip ?? 'unknown');
+    await this.limiters.forgot.consume(req.ip ?? 'unknown');
     await this.auth.forgotPassword(parseBody(emailOnlySchema, body).email, requestMeta(req));
     return ACCEPTED;
   }
@@ -105,7 +106,7 @@ export class AuthController {
   @Post('auth/password/reset')
   @HttpCode(204)
   async reset(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
-    this.limiters.reset.consume(req.ip ?? 'unknown');
+    await this.limiters.reset.consume(req.ip ?? 'unknown');
     await this.auth.resetPassword(parseBody(resetSchema, body), requestMeta(req));
     clearSessionCookies(res, this.config);
   }

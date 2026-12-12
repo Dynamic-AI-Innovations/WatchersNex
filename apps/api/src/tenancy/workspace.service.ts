@@ -91,7 +91,10 @@ export class WorkspaceService {
       let q = tx
         .selectFrom('audit_events as a')
         .leftJoin('users as u', 'u.id', 'a.actor_id')
-        .select(['a.id', 'a.action', 'a.resource_type as resourceType', 'a.resource_id as resourceId', 'a.occurred_at as occurredAt', 'a.ip', 'a.metadata', 'a.actor_type as actorType', 'u.name as actorName', 'u.email as actorEmail'])
+        // Actions taken with an API key name the key; actor stays the key's creator (TD-014).
+        .leftJoin('api_keys as k', 'k.id', 'a.api_key_id')
+        .select(['a.id', 'a.action', 'a.resource_type as resourceType', 'a.resource_id as resourceId', 'a.occurred_at as occurredAt', 'a.ip', 'a.metadata', 'a.actor_type as actorType', 'u.name as actorName', 'u.email as actorEmail',
+          'a.api_key_id as apiKeyId', 'k.name as apiKeyName', 'k.prefix as apiKeyPrefix'])
         .orderBy('a.occurred_at', 'desc')
         .limit(query.limit + 1);
       if (query.before) q = q.where('a.occurred_at', '<', query.before);

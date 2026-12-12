@@ -19,7 +19,7 @@
     "cookie-parser": "^1.4.7",
     "ipaddr.js": "^2.5.0",
     "kysely": "^0.29.9",
-    "node-pg-migrate": "^9.0.0",
+    "node-pg-migrate": "^9.0.1",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",

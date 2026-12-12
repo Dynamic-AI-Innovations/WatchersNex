@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { RateLimiter } from '../common/rate-limit.js';
+import { RATE_LIMIT_STORE, RateLimiter, type RateLimitStore } from '../common/rate-limit.js';
 import { parseBody } from '../common/validation.js';
 import { ApiKeyAccess } from '../identity/api-keys.service.js';
 import { AuthGuard, CurrentSession, requestMeta } from '../identity/auth.guard.js';
@@ -133,13 +133,14 @@ export class InvitationsController {
   constructor(
     private readonly members: MembersService,
     @Inject(APP_CONFIG) config: AppConfig,
+    @Inject(RATE_LIMIT_STORE) limits: RateLimitStore,
   ) {
-    this.limiter = new RateLimiter(config.AUTH_RATE_LIMIT_PER_MINUTE);
+    this.limiter = new RateLimiter(limits, 'invitations', config.AUTH_RATE_LIMIT_PER_MINUTE);
   }
 
   @Get('preview')
   async preview(@Query('token') token: string | undefined, @Req() req: Request) {
-    this.limiter.consume(req.ip ?? 'unknown');
+    await this.limiter.consume(req.ip ?? 'unknown');
     return this.members.preview(parseBody(acceptSchema, { token }).token);
   }
 
@@ -147,7 +148,7 @@ export class InvitationsController {
   @HttpCode(200)
   @UseGuards(AuthGuard)
   async accept(@CurrentSession() s: ResolvedSession, @Body() body: unknown, @Req() req: Request) {
-    this.limiter.consume(req.ip ?? 'unknown');
+    await this.limiter.consume(req.ip ?? 'unknown');
     return this.members.accept(s.user, parseBody(acceptSchema, body).token);
   }
 }

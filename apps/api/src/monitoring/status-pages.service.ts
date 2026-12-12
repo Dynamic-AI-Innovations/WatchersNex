@@ -40,7 +40,9 @@ export function publicStatus(state: string | null, inMaintenance: boolean): Publ
 /**
  * Public status pages (FR-020). The public view shows only what the owner
  * chose: each listed service's display name, current status, 30-day daily
- * availability and active incidents. Never targets, IDs, emails or messages.
+ * availability, active incidents, maintenance (in progress and in the next
+ * 14 days) that covers a listed service, and the last 14 days of resolved
+ * incidents. Never targets, IDs, emails, check messages or incident notes.
  */
 @Injectable()
 export class StatusPagesService {
@@ -143,6 +145,49 @@ export class StatusPagesService {
         return { name: m.name, status, days };
       });
 
+      // Maintenance covering a listed service: in progress, or starting within 14 days.
+      const listed = new Set(ordered.map((m) => m.id));
+      const nameOf = (id: string) => ordered.find((m) => m.id === id)?.name;
+      const now = new Date();
+      const windows = ordered.length
+        ? await tx
+            .selectFrom('maintenance_windows')
+            .select(['name', 'starts_at', 'ends_at', 'monitor_ids'])
+            .where('cancelled_at', 'is', null)
+            .where('ends_at', '>', now)
+            .where('starts_at', '<', new Date(now.getTime() + 14 * DAY))
+            .orderBy('starts_at')
+            .limit(20)
+            .execute()
+        : [];
+      const maintenanceView = windows
+        .map((w) => {
+          const all = w.monitor_ids.length === 0;
+          const covered = all ? [] : w.monitor_ids.filter((id) => listed.has(id));
+          if (!all && covered.length === 0) return null;
+          return {
+            name: w.name,
+            startsAt: w.starts_at,
+            endsAt: w.ends_at,
+            inProgress: w.starts_at <= now,
+            // "All services" rather than listing every name; otherwise only names on this page.
+            services: all ? null : covered.map((id) => nameOf(id)!),
+          };
+        })
+        .filter((w): w is NonNullable<typeof w> => w !== null);
+
+      const historySince = new Date(now.getTime() - 14 * DAY);
+      const history = incidents
+        .filter((i) => i.status === 'resolved' && i.resolved_at && i.resolved_at > historySince)
+        .map((i) => ({
+          service: nameOf(i.monitor_id) ?? 'A service',
+          startedAt: i.started_at,
+          resolvedAt: i.resolved_at!,
+          durationSeconds: Math.round((i.resolved_at!.getTime() - i.started_at.getTime()) / 1000),
+        }))
+        .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+        .slice(0, 50);
+
       const order: PublicStatus[] = ['outage', 'degraded', 'maintenance', 'unknown', 'operational'];
       const overall = services.length ? order.find((s) => services.some((x) => x.status === s)) ?? 'operational' : 'unknown';
       return {
@@ -154,6 +199,8 @@ export class StatusPagesService {
           .filter((i) => i.status !== 'resolved')
           .map((i) => ({ service: ordered.find((m) => m.id === i.monitor_id)?.name ?? 'A service', startedAt: i.started_at, acknowledged: i.status === 'acknowledged' }))
           .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime()),
+        maintenance: maintenanceView,
+        history,
         generatedAt: new Date(),
       };
     });

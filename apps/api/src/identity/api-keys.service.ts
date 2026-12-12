@@ -3,6 +3,7 @@ import { Inject, Injectable, SetMetadata } from '@nestjs/common';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { ProblemException } from '../common/problem.filter.js';
+import { RATE_LIMIT_STORE, RateLimiter, type RateLimitStore } from '../common/rate-limit.js';
 import { hashToken } from '../common/tokens.js';
 import { Db, isUuid, Tx, withAppRole, withTenant } from '../db/database.js';
 import { DB } from '../db/database.module.js';
@@ -48,9 +49,15 @@ function notFound(): ProblemException {
 
 @Injectable()
 export class ApiKeysService {
-  private readonly windows = new Map<string, { count: number; resetAt: number }>();
+  private readonly limiter: RateLimiter;
 
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(RATE_LIMIT_STORE) limits: RateLimitStore,
+  ) {
+    this.limiter = new RateLimiter(limits, 'api-key', API_KEY_RATE_PER_MINUTE, 60, () =>
+      new ProblemException(429, 'rate-limited', 'Rate limit reached', `API keys may make ${API_KEY_RATE_PER_MINUTE} requests a minute. Slow down and retry shortly.`));
+  }
 
   async list(orgId: string) {
     return withTenant(this.db, orgId, async (tx) => {
@@ -121,18 +128,9 @@ export class ApiKeysService {
     };
   }
 
-  /** Fixed window per key, per API instance (see TD-006 for the shared limiter). */
-  consume(keyId: string, now = Date.now()): void {
-    const current = this.windows.get(keyId);
-    if (!current || current.resetAt <= now) {
-      this.windows.set(keyId, { count: 1, resetAt: now + 60_000 });
-      if (this.windows.size > 10_000) for (const [k, w] of this.windows) if (w.resetAt <= now) this.windows.delete(k);
-      return;
-    }
-    current.count += 1;
-    if (current.count > API_KEY_RATE_PER_MINUTE) {
-      throw new ProblemException(429, 'rate-limited', 'Rate limit reached', `API keys may make ${API_KEY_RATE_PER_MINUTE} requests a minute. Slow down and retry shortly.`);
-    }
+  /** Fixed window per key, shared by every API instance (TD-006). */
+  async consume(keyId: string): Promise<void> {
+    await this.limiter.consume(keyId);
   }
 }
 

@@ -1,6 +1,7 @@
 import { createLogger } from './common/logger.js';
 import { loadConfig } from './config/config.js';
-import { createDb } from './db/database.js';
+import { sql } from 'kysely';
+import { createDb, withAppRole } from './db/database.js';
 import { LogEmailSender } from './email/email.js';
 import { PostmarkEmailSender } from './email/postmark.js';
 import { MonitoringEngine } from './monitoring/engine.js';
@@ -63,6 +64,9 @@ async function main(): Promise<void> {
         lastMaintenance = Date.now();
         await engine.maintainPartitions();
         await notifier.purge();
+        // Retention: long-expired sessions, tokens, invitations and rate-limit windows.
+        const purged = await withAppRole(db, async (tx) => (await sql<{ purged: unknown }>`SELECT wnx_purge_expired() AS purged`.execute(tx)).rows[0]?.purged);
+        logger.info({ purged }, 'retention purge done');
       }
       return processed;
     }, 1000),

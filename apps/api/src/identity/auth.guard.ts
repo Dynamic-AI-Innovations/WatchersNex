@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { currentRequestContext } from '../common/request-context.js';
 import {
   CanActivate,
   createParamDecorator,
@@ -86,8 +87,11 @@ export class AuthGuard implements CanActivate {
     if (!session) {
       throw new ProblemException(401, 'invalid-api-key', 'API key not valid', 'The API key is invalid, expired or revoked.');
     }
-    this.apiKeys.consume(session.apiKey!.id);
+    await this.apiKeys.consume(session.apiKey!.id);
     req.auth = session;
+    // Audit events written while handling this request name the key (TD-014).
+    const requestContext = currentRequestContext();
+    if (requestContext) requestContext.apiKeyId = session.apiKey!.id;
     return true;
   }
 }

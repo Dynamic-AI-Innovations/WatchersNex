@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
+import { Pool } from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { createApp } from '../src/app.factory.js';
@@ -205,14 +206,40 @@ describe('accounts, sessions and organisations', () => {
 });
 
 describe('authentication rate limits', () => {
-  it('returns 429 once an IP exceeds the per-minute limit', async () => {
-    const app = await createApp(config({ AUTH_RATE_LIMIT_PER_MINUTE: '2' }), { emailSender: new InMemoryEmailSender() });
-    await app.init();
-    const http = request(app.getHttpServer());
-    const attempt = () => http.post('/v1/auth/login').send({ email: 'nobody@example.test', password: 'whatever pw' });
-    expect((await attempt()).status).toBe(401);
-    expect((await attempt()).status).toBe(401);
-    expect((await attempt()).status).toBe(429);
-    await app.close();
+  it('returns 429 once an IP exceeds the per-minute limit, counted across every API instance', async () => {
+    // Counters live in Postgres; earlier tests' logins from this address share them.
+    const admin = new Pool({ connectionString: inject('databaseUrl'), max: 1 });
+    await admin.query('DELETE FROM rate_limit_hits');
+    // Two app instances on one database stand in for two API replicas.
+    const one = await createApp(config({ AUTH_RATE_LIMIT_PER_MINUTE: '2' }), { emailSender: new InMemoryEmailSender() });
+    const two = await createApp(config({ AUTH_RATE_LIMIT_PER_MINUTE: '2' }), { emailSender: new InMemoryEmailSender() });
+    await one.init();
+    await two.init();
+    const attempt = (app: INestApplication) => request(app.getHttpServer()).post('/v1/auth/login').send({ email: 'nobody@example.test', password: 'whatever pw' });
+    expect((await attempt(one)).status).toBe(401);
+    expect((await attempt(two)).status).toBe(401);
+    expect((await attempt(one)).status).toBe(429);
+    expect((await attempt(two)).status).toBe(429);
+    // Only a hash of scope and address is stored, never the address itself.
+    const rows = await admin.query(`SELECT bucket, hits FROM rate_limit_hits`);
+    expect(rows.rows.length).toBeGreaterThan(0);
+    for (const row of rows.rows) {
+      expect((row.bucket as Buffer).length).toBe(32);
+      expect((row.bucket as Buffer).toString('latin1')).not.toContain('127.0.0.1');
+    }
+    // The application role cannot read or clear the counters directly.
+    const client = await admin.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL ROLE wnx_app');
+      await expect(client.query('SELECT 1 FROM rate_limit_hits')).rejects.toThrow(/permission denied/);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+    await admin.query('DELETE FROM rate_limit_hits');
+    await one.close();
+    await two.close();
+    await admin.end();
   });
 });

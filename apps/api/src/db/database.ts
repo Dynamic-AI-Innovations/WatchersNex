@@ -1,4 +1,5 @@
 import { Generated, Kysely, PostgresDialect, sql, Transaction } from 'kysely';
+import { currentRequestContext } from '../common/request-context.js';
 import { Pool } from 'pg';
 
 /** Table types, added module by module as migrations land. */
@@ -286,7 +287,8 @@ export interface Database {
     id: string;
     organisation_id: string | null;
     actor_id: string | null;
-    actor_type: 'user' | 'platform_admin' | 'system' | 'probe';
+    actor_type: 'user' | 'platform_admin' | 'system' | 'probe' | 'api_key';
+    api_key_id: string | null;
     action: string;
     resource_type: string;
     resource_id: string | null;
@@ -321,9 +323,16 @@ export function createDb(connectionString: string, max = 10): { db: Db; pool: Po
  * account-level work (sign-up, login, sessions) that happens before a tenant
  * is chosen. Tenant tables return no rows in this mode.
  */
+/** Requests made with an API key: audit inserts in this transaction name the key (TD-014). */
+async function stampApiKey(tx: Tx): Promise<void> {
+  const apiKeyId = currentRequestContext()?.apiKeyId;
+  if (apiKeyId) await sql`SELECT set_config('app.api_key_id', ${apiKeyId}, true)`.execute(tx);
+}
+
 export async function withAppRole<T>(db: Db, work: (tx: Tx) => Promise<T>): Promise<T> {
   return db.transaction().execute(async (tx) => {
     await sql`SET LOCAL ROLE ${sql.raw(APP_ROLE)}`.execute(tx);
+    await stampApiKey(tx);
     return work(tx);
   });
 }
@@ -348,6 +357,7 @@ export async function withTenant<T>(
   return db.transaction().execute(async (tx) => {
     await sql`SET LOCAL ROLE ${sql.raw(APP_ROLE)}`.execute(tx);
     await sql`SELECT set_config('app.current_org', ${organisationId}, true)`.execute(tx);
+    await stampApiKey(tx);
     return work(tx);
   });
 }

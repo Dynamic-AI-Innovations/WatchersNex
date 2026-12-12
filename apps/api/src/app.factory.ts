@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { requestContextMiddleware } from './common/request-context.js';
 import { INestApplication, RequestMethod } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -22,6 +23,7 @@ export async function createApp(config: AppConfig, overrides: AppOverrides = {})
   // Trust exactly the configured number of proxy hops for the client IP used in
   // rate limits and audit (Railway's edge, plus Vercel's rewrite when present).
   app.set('trust proxy', config.TRUST_PROXY_HOPS);
+  app.use(requestContextMiddleware);
   app.use(cookieParser());
   app.use(
     pinoHttp({

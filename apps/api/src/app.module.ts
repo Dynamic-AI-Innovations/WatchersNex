@@ -2,7 +2,9 @@ import { DynamicModule, Module } from '@nestjs/common';
 import type { Logger } from 'pino';
 import { LOGGER } from './common/logger.js';
 import { APP_CONFIG, AppConfig } from './config/config.js';
-import { DatabaseModule } from './db/database.module.js';
+import { DatabaseModule, DB } from './db/database.module.js';
+import type { Db } from './db/database.js';
+import { PgRateLimitStore, RATE_LIMIT_STORE, RateLimitStore } from './common/rate-limit.js';
 import { EMAIL_SENDER, EmailSender, LogEmailSender } from './email/email.js';
 import { PostmarkEmailSender } from './email/postmark.js';
 import { HealthController } from './health/health.controller.js';
@@ -33,6 +35,7 @@ import { BREACH_CHECKER, BreachChecker, NO_BREACH_CHECK, PwnedPasswordsChecker }
 import { ChannelsService } from './integrations/channels.service.js';
 import { IntegrationsController } from './integrations/integrations.controller.js';
 import { ReliabilityController } from './reliability/reliability.controller.js';
+import { OpenApiController } from './openapi/openapi.controller.js';
 import { ReliabilityService } from './reliability/reliability.service.js';
 import { OrgsService } from './tenancy/orgs.service.js';
 
@@ -45,6 +48,8 @@ export interface AppOverrides {
   domainLookup?: TxtLookup;
   /** Tests decide which passwords count as breached. */
   breachChecker?: BreachChecker;
+  /** Tests may isolate rate-limit counters; production shares them in PostgreSQL. */
+  rateLimitStore?: RateLimitStore;
 }
 
 /** Tests never call the real breach service unless they ask for it. */
@@ -66,7 +71,7 @@ export class AppModule {
       module: AppModule,
       global: true,
       imports: [DatabaseModule],
-      controllers: [HealthController, AuthController, AccountController, MfaController, OrgsController, SettingsController, InvitationsController, MonitoringController, OperationsController, PublicStatusController, HeartbeatController, IntegrationsController, ReliabilityController],
+      controllers: [HealthController, AuthController, AccountController, MfaController, OrgsController, SettingsController, InvitationsController, MonitoringController, OperationsController, PublicStatusController, HeartbeatController, IntegrationsController, ReliabilityController, OpenApiController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
         { provide: LOGGER, useValue: logger },
@@ -90,6 +95,7 @@ export class AppModule {
         ReliabilityService,
         { provide: BREACH_CHECKER, useValue: overrides.breachChecker ?? breachCheckerFor(config, logger) },
         { provide: DOMAIN_LOOKUP, useValue: overrides.domainLookup ?? publicTxtLookup },
+        { provide: RATE_LIMIT_STORE, useFactory: (db: Db) => overrides.rateLimitStore ?? new PgRateLimitStore(db), inject: [DB] },
         { provide: MONITOR_POLICY, useValue: overrides.monitorPolicy ?? PUBLIC_ONLY },
       ],
       exports: [APP_CONFIG, LOGGER, EMAIL_SENDER, SECRET_BOX],
