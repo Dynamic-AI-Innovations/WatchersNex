@@ -430,7 +430,12 @@ export function AuditLogSettings() {
             {items.map((e) => (
               <tr key={e.id}>
                 <td data-label="When"><time dateTime={e.occurredAt}>{formatDateTime(e.occurredAt)}</time></td>
-                <td data-label="Who">{e.actorName ?? (e.actorType === 'system' ? 'WatchersNex' : 'Unknown')}</td>
+                <td data-label="Who">
+                  {e.actorName ?? (e.actorType === 'system' ? 'WatchersNex' : 'Unknown')}
+                  {e.actorType === 'api_key' && (
+                    <span className="muted small"> via API key {e.apiKeyName ? <>“{e.apiKeyName}”</> : '(deleted)'}{e.apiKeyPrefix && <> <code>{e.apiKeyPrefix}…</code></>}</span>
+                  )}
+                </td>
                 <td data-label="What">{describeAudit(e)}</td>
                 <td data-label="From" className="mono small">{e.ip ?? '—'}</td>
               </tr>

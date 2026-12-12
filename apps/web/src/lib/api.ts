@@ -221,6 +221,10 @@ export interface PublicStatusView {
   overall: PublicStatus;
   services: Array<{ name: string; status: PublicStatus; days: Array<{ date: string; availability: number | null }> }>;
   activeIncidents: Array<{ service: string; startedAt: string; acknowledged: boolean }>;
+  /** In progress or starting within 14 days. services null = all services on the page. */
+  maintenance: Array<{ name: string; startsAt: string; endsAt: string; inProgress: boolean; services: string[] | null }>;
+  /** Incidents resolved in the last 14 days, newest first. */
+  history: Array<{ service: string; startedAt: string; resolvedAt: string; durationSeconds: number }>;
   generatedAt: string;
 }
 
@@ -284,6 +288,10 @@ export interface AuditEvent {
   actorType: string;
   actorName: string | null;
   actorEmail: string | null;
+  /** Set when the action was taken with an API key (actorType 'api_key'); the actor is the key's creator. */
+  apiKeyId: string | null;
+  apiKeyName: string | null;
+  apiKeyPrefix: string | null;
 }
 
 export interface AvailabilityReport {

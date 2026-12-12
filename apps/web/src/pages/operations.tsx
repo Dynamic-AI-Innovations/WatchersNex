@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { formatDateTime, timeAgo, usePolling } from '../components/status';
+import { formatDateTime, formatDuration, timeAgo, usePolling } from '../components/status';
 import { Field, Notice, ProblemNotice, useSubmit } from '../components/ui';
 import { api, ApiError, Domain, MaintenanceWindow, Monitor, PublicStatus, PublicStatusView, StatusPage, StatusPageInput } from '../lib/api';
 import { useSession } from '../lib/session';
@@ -205,7 +205,7 @@ function MaintenanceForm({ monitors, onDone, onCancel }: { monitors: Monitor[]; 
     <form className="panel form form--wide" onSubmit={submit} noValidate>
       <h2>Schedule maintenance</h2>
       {error && error.code !== 'validation' && <ProblemNotice error={error} />}
-      <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Database upgrade" error={error?.fieldError('name')} />
+      <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Database upgrade" hint="Shown on public status pages that list an affected service." error={error?.fieldError('name')} />
       <div className="two-col">
         <Field label="Starts" type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} error={error?.fieldError('startsAt')} />
         <Field label="Ends" type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} error={error?.fieldError('endsAt')} />
@@ -424,6 +424,27 @@ export function PublicStatusPage() {
         </section>
       )}
 
+      {view.maintenance.length > 0 && (
+        <section className="panel section">
+          <h2>Maintenance</h2>
+          <ul className="list">
+            {view.maintenance.map((m, n) => (
+              <li key={n}>
+                <span>
+                  <strong>{m.name}</strong>
+                  {m.inProgress && <> <span className="chip chip--info">In progress</span></>}
+                </span>
+                <span className="muted small">
+                  {m.inProgress ? `Until ${formatDateTime(m.endsAt)}` : `${formatDateTime(m.startsAt)} – ${formatDateTime(m.endsAt)}`}
+                  {' · '}
+                  {m.services ? `Affects ${m.services.join(', ')}` : 'Affects all services'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="panel section">
         <h2>Services</h2>
         {view.services.length === 0 && <p className="muted">No services listed yet.</p>}
@@ -453,6 +474,22 @@ export function PublicStatusPage() {
             );
           })}
         </ul>
+      </section>
+
+      <section className="panel section">
+        <h2>Past incidents</h2>
+        {view.history.length === 0 ? (
+          <p className="muted">No incidents in the last 14 days.</p>
+        ) : (
+          <ul className="list">
+            {view.history.map((h, n) => (
+              <li key={n}>
+                <span><strong>{h.service}</strong> had a problem, now resolved</span>
+                <span className="muted small">{formatDateTime(h.startedAt)} · lasted {formatDuration(h.durationSeconds)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       <footer className="public-status__foot muted small">
         Monitored by <Link to="/">WatchersNex</Link>. Availability is measured from one probe region; days are in UTC.
