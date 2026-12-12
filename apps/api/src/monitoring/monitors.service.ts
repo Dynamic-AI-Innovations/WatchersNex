@@ -68,7 +68,8 @@ const dnsConfig = z
 const heartbeatConfig = z
   .object({
     periodSeconds: z.number().int().min(60, 'must be at least 1 minute').max(30 * 86400, 'must be at most 30 days').default(3600),
-    graceSeconds: z.number().int().min(0).max(86400, 'must be at most 1 day').default(300),
+    // At least a minute: checks run once a minute, so a job pinging exactly on its period would otherwise look late at random.
+    graceSeconds: z.number().int().min(60, 'must be at least 1 minute').max(86400, 'must be at most 1 day').default(300),
   })
   .strict();
 export const HEARTBEAT_TARGET = 'heartbeat';

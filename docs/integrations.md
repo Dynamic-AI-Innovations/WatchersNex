@@ -175,7 +175,7 @@ POST /v1/orgs/:orgId/monitors   {"type": "heartbeat", "name": "Nightly backup",
 ```
 
 - `periodSeconds` is how often the job runs, from 60 s to 30 days.
-  `graceSeconds` is extra time allowed for a late run, up to 1 day.
+  `graceSeconds` is extra time allowed for a late run, from 1 minute to 1 day.
 - The service goes **down** when no ping arrives within period + grace of the
   last one, or of creation if no ping has arrived yet. It also goes down when
   the job reports a failure. The usual two-check confirmation applies.

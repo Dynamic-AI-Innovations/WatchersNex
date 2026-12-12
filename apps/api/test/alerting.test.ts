@@ -282,6 +282,7 @@ describe('notification queue, manual-action messages, SLO alerts and heartbeats'
     }).expect(201)).body;
     expect(created).toMatchObject({ type: 'heartbeat', target: 'heartbeat', intervalSeconds: 60, heartbeat: { lastPingAt: null, pingCount: 0 } });
     await as(http, owner).post(`/v1/orgs/${org}/monitors`, { type: 'heartbeat', name: 'Bad', config: { periodSeconds: 10 } }).expect(422);
+    await as(http, owner).post(`/v1/orgs/${org}/monitors`, { type: 'heartbeat', name: 'Bad', config: { periodSeconds: 60, graceSeconds: 0 } }).expect(422);
 
     const beat = (await as(http, owner).get(`/v1/orgs/${org}/monitors/${created.id}/heartbeat`).expect(200)).body;
     expect(beat.token).toMatch(/^[A-Za-z0-9_-]{43}$/);

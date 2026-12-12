@@ -9,7 +9,7 @@ const TYPE_LABEL: Record<MonitorType, string> = { http: 'Website', api: 'API end
 
 /* Heartbeats: the customer's job pings us; period and grace are in seconds. */
 const PERIODS = [60, 300, 900, 1800, 3600, 6 * 3600, 12 * 3600, 86400, 7 * 86400];
-const GRACES = [0, 60, 300, 900, 1800, 3600, 6 * 3600];
+const GRACES = [60, 300, 900, 1800, 3600, 6 * 3600];
 export function describeSeconds(seconds: number): string {
   if (seconds === 0) return 'none';
   if (seconds % 604800 === 0) return seconds === 604800 ? '1 week' : `${seconds / 604800} weeks`;
@@ -28,7 +28,7 @@ function SecondsSelect({ id, label, value, options, onChange, error, hint }: { i
     <div className="field">
       <label htmlFor={id}>{label}</label>
       <select id={id} value={value} onChange={(e) => onChange(Number(e.target.value))}>
-        {all.map((v) => <option key={v} value={v}>{v === 0 ? 'No grace' : describeSeconds(v)}</option>)}
+        {all.map((v) => <option key={v} value={v}>{describeSeconds(v)}</option>)}
       </select>
       {hint && <span className="hint">{hint}</span>}
       {error && <span className="error">{error}</span>}
