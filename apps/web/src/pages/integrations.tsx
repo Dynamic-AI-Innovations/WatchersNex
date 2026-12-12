@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { formatDateTime, timeAgo, usePolling } from '../components/status';
 import { Field, Notice, ProblemNotice, useSubmit } from '../components/ui';
-import { api, ApiError, ApiKey, Channel, ChannelType, Severity } from '../lib/api';
+import { api, ApiError, ApiKey, Channel, ChannelInput, ChannelType, Severity } from '../lib/api';
 import { SEVERITY_OPTIONS } from './settings';
 import { useOrg } from './shell';
 
@@ -113,7 +113,7 @@ function ChannelsSection() {
                 {!c.enabled && <span className="chip chip--unknown">Off</span>}
                 {c.lastDelivery && (c.lastDelivery.ok ? <span className="chip chip--good">Last delivery OK</span> : <span className="chip chip--critical">Last delivery failed</span>)}
                 <div className="muted small">
-                  <span className="mono">{c.urlHint}</span> · {SEVERITY_OPTIONS.find((o) => o.value === c.minSeverity)?.label} · {c.notifyOn.map((e) => (e === 'opened' ? 'opens' : 'resolves')).join(' and ')}
+                  <span className="mono">{c.urlHint}</span> · {SEVERITY_OPTIONS.find((o) => o.value === c.minSeverity)?.label} · {c.notifyOn.map((e) => CHANNEL_EVENTS.find((x) => x.value === e)?.label.toLowerCase() ?? e).join(', ')}
                   {c.lastDelivery && <> · last sent {timeAgo(c.lastDelivery.at)}{!c.lastDelivery.ok && c.lastDelivery.detail ? `: ${c.lastDelivery.detail}` : ''}</>}
                 </div>
                 {results[c.id] && <Notice kind={results[c.id]!.ok ? 'success' : 'error'}>{results[c.id]!.message}</Notice>}
@@ -139,13 +139,20 @@ function ChannelsSection() {
   );
 }
 
+export const CHANNEL_EVENTS: Array<{ value: ChannelInput['notifyOn'][number]; label: string; hint: string }> = [
+  { value: 'opened', label: 'Incident opened', hint: 'A service is confirmed down.' },
+  { value: 'resolved', label: 'Incident resolved', hint: 'Recovered on its own, or resolved by someone.' },
+  { value: 'updated', label: 'Acknowledged or severity changed', hint: 'Who picked it up, and severity changes.' },
+  { value: 'slo', label: 'SLO alerts', hint: 'Error budget burning fast, or used up.' },
+];
+
 function ChannelForm({ initial, onSaved, onCancel }: { initial?: Channel; onSaved: (signingSecret?: string) => void; onCancel: () => void }) {
   const { org } = useOrg();
   const [type, setType] = useState<ChannelType>(initial?.type ?? 'slack');
   const [name, setName] = useState(initial?.name ?? '');
   const [url, setUrl] = useState('');
   const [minSeverity, setMinSeverity] = useState<Severity>(initial?.minSeverity ?? 'sev4');
-  const [notifyOn, setNotifyOn] = useState<Array<'opened' | 'resolved'>>(initial?.notifyOn ?? ['opened', 'resolved']);
+  const [notifyOn, setNotifyOn] = useState<ChannelInput['notifyOn']>(initial?.notifyOn ?? ['opened', 'resolved']);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const { submit, pending, error } = useSubmit(
     async () => {
@@ -158,7 +165,7 @@ function ChannelForm({ initial, onSaved, onCancel }: { initial?: Channel; onSave
     },
     onSaved,
   );
-  const toggle = (ev: 'opened' | 'resolved') => setNotifyOn(notifyOn.includes(ev) ? notifyOn.filter((x) => x !== ev) : [...notifyOn, ev]);
+  const toggle = (ev: ChannelInput['notifyOn'][number]) => setNotifyOn(notifyOn.includes(ev) ? notifyOn.filter((x) => x !== ev) : [...notifyOn, ev]);
 
   return (
     <form className="panel form form--wide" onSubmit={submit} noValidate>
@@ -192,12 +199,12 @@ function ChannelForm({ initial, onSaved, onCancel }: { initial?: Channel; onSave
           {SEVERITY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       </div>
-      <fieldset className="choice">
-        <legend>Send when an incident</legend>
-        {(['opened', 'resolved'] as const).map((ev) => (
-          <label key={ev} className={`choice__item ${notifyOn.includes(ev) ? 'is-selected' : ''}`}>
-            <input type="checkbox" checked={notifyOn.includes(ev)} onChange={() => toggle(ev)} />
-            {ev === 'opened' ? 'Opens' : 'Resolves'}
+      <fieldset className="choice choice--list">
+        <legend>What to send</legend>
+        {CHANNEL_EVENTS.map((ev) => (
+          <label key={ev.value} className={`choice__item ${notifyOn.includes(ev.value) ? 'is-selected' : ''}`}>
+            <input type="checkbox" checked={notifyOn.includes(ev.value)} onChange={() => toggle(ev.value)} />
+            <span>{ev.label} <span className="muted small">{ev.hint}</span></span>
           </label>
         ))}
       </fieldset>

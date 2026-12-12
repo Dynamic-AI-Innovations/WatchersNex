@@ -98,7 +98,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export type MonitorStatus = 'pending' | 'up' | 'suspected' | 'down' | 'recovering' | 'paused';
-export type MonitorType = 'http' | 'api' | 'ssl' | 'dns';
+export type MonitorType = 'http' | 'api' | 'ssl' | 'dns' | 'heartbeat';
 
 export interface Monitor {
   id: string;
@@ -121,6 +121,16 @@ export interface Monitor {
   checksPassed24h?: number | null;
   secretHeaderNames: string[];
   inMaintenance: boolean;
+  /** Heartbeat monitors only: ping history (the ping token is fetched separately, admins only). */
+  heartbeat: { lastPingAt: string | null; lastFailAt: string | null; pingCount: number } | null;
+}
+
+export interface HeartbeatToken {
+  token: string;
+  pingPath: string;
+  lastPingAt: string | null;
+  lastFailAt: string | null;
+  pingCount: number;
 }
 
 export interface MonitorDetail extends Monitor {
@@ -217,11 +227,14 @@ export interface PublicStatusView {
 export interface CreateMonitorInput {
   type: MonitorType;
   name: string;
-  target: string;
-  intervalSeconds: number;
+  /** Not sent for heartbeat monitors. */
+  target?: string;
+  /** Not sent for heartbeat monitors (they are evaluated every minute). */
+  intervalSeconds?: number;
   criticality: 'critical' | 'standard' | 'low';
   config?: Record<string, unknown>;
-  authorisationAttested: boolean;
+  /** Not needed for heartbeat monitors: nothing is sent to the customer's systems. */
+  authorisationAttested?: boolean;
   secretHeaders?: Array<{ name: string; value: string }>;
 }
 
@@ -247,7 +260,7 @@ export interface AlertPolicy {
   id: string;
   name: string;
   minSeverity: Severity;
-  notifyOn: Array<'opened' | 'resolved'>;
+  notifyOn: Array<'opened' | 'resolved' | 'slo'>;
   memberIds: string[];
   externalEmails: string[];
   enabled: boolean;
@@ -308,6 +321,8 @@ export const api = {
   createMonitor: (orgId: string, input: CreateMonitorInput) => request<Monitor>('POST', `/orgs/${orgId}/monitors`, input),
   updateMonitor: (orgId: string, id: string, input: { name?: string; intervalSeconds?: number; criticality?: string; config?: Record<string, unknown>; secretHeaders?: Array<{ name: string; value: string }> }) =>
     request<Monitor>('PATCH', `/orgs/${orgId}/monitors/${id}`, input),
+  heartbeat: (orgId: string, id: string) => request<HeartbeatToken>('GET', `/orgs/${orgId}/monitors/${id}/heartbeat`),
+  rotateHeartbeat: (orgId: string, id: string) => request<HeartbeatToken>('POST', `/orgs/${orgId}/monitors/${id}/heartbeat/rotate`),
   pauseMonitor: (orgId: string, id: string) => request<Monitor>('POST', `/orgs/${orgId}/monitors/${id}/pause`),
   resumeMonitor: (orgId: string, id: string) => request<Monitor>('POST', `/orgs/${orgId}/monitors/${id}/resume`),
   deleteMonitor: (orgId: string, id: string) => request<void>('DELETE', `/orgs/${orgId}/monitors/${id}`),
@@ -374,7 +389,7 @@ export type ChannelType = 'webhook' | 'slack' | 'teams';
 export interface ChannelInput {
   name: string;
   minSeverity: Severity;
-  notifyOn: Array<'opened' | 'resolved'>;
+  notifyOn: Array<'opened' | 'resolved' | 'updated' | 'slo'>;
   enabled: boolean;
 }
 

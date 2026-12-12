@@ -148,7 +148,7 @@ export function SlosPage() {
               })}
             </ul>
           )}
-          {slos.data && slos.data.items.length > 0 && <p className="muted small">{slos.data.method} Fast-burn alerts are not sent yet.</p>}
+          {slos.data && slos.data.items.length > 0 && <p className="muted small">{slos.data.method} WatchersNex checks every SLO each minute and alerts once when one starts burning fast or runs out of budget: choose "SLO alerts" on an alert rule (email) or an alert channel to receive them.</p>}
         </section>
       )}
     </>

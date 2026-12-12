@@ -200,10 +200,16 @@ export const SEVERITY_OPTIONS: Array<{ value: Severity; label: string }> = [
   { value: 'sev4', label: 'All incidents' },
 ];
 
+const POLICY_EVENT_LABEL: Record<AlertPolicy['notifyOn'][number], string> = {
+  opened: 'An incident opens',
+  resolved: 'An incident resolves',
+  slo: 'An SLO burns fast or runs out',
+};
+
 function PolicyForm({ members, initial, onSave, onCancel }: { members: Member[]; initial?: AlertPolicy; onSave: (input: AlertPolicyInput) => Promise<unknown>; onCancel: () => void }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [minSeverity, setMinSeverity] = useState<Severity>(initial?.minSeverity ?? 'sev4');
-  const [notifyOn, setNotifyOn] = useState<Array<'opened' | 'resolved'>>(initial?.notifyOn ?? ['opened', 'resolved']);
+  const [notifyOn, setNotifyOn] = useState<AlertPolicy['notifyOn']>(initial?.notifyOn ?? ['opened', 'resolved']);
   const [memberIds, setMemberIds] = useState<string[]>(initial?.memberIds ?? []);
   const [external, setExternal] = useState((initial?.externalEmails ?? []).join(', '));
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
@@ -225,11 +231,11 @@ function PolicyForm({ members, initial, onSave, onCancel }: { members: Member[];
         </select>
       </div>
       <fieldset className="choice">
-        <legend>Send when an incident</legend>
-        {(['opened', 'resolved'] as const).map((ev) => (
+        <legend>Send when</legend>
+        {(['opened', 'resolved', 'slo'] as const).map((ev) => (
           <label key={ev} className={`choice__item ${notifyOn.includes(ev) ? 'is-selected' : ''}`}>
             <input type="checkbox" checked={notifyOn.includes(ev)} onChange={() => setNotifyOn(toggle(notifyOn, ev))} />
-            {ev === 'opened' ? 'Opens' : 'Resolves'}
+            {POLICY_EVENT_LABEL[ev]}
           </label>
         ))}
       </fieldset>
@@ -290,7 +296,7 @@ export function AlertsSettings() {
               <div>
                 <strong>{p.name}</strong> {!p.enabled && <span className="chip chip--unknown">Off</span>}
                 <div className="muted small">
-                  <SeverityBadge severity={p.minSeverity} /> {p.minSeverity === 'sev4' ? 'all incidents' : 'and above'} · on {p.notifyOn.join(' and ')} · to{' '}
+                  <SeverityBadge severity={p.minSeverity} /> {p.minSeverity === 'sev4' ? 'all incidents' : 'and above'} · when {p.notifyOn.map((e) => POLICY_EVENT_LABEL[e].toLowerCase()).join(', ')} · to{' '}
                   {[...p.memberIds.map(memberName), ...p.externalEmails].join(', ')}
                 </div>
               </div>
@@ -358,6 +364,7 @@ function describeAudit(e: { action: string; metadata: Record<string, unknown> })
     case 'monitor.pause': return 'Paused a service';
     case 'monitor.resume': return 'Resumed a service';
     case 'monitor.delete': return 'Deleted a service';
+    case 'monitor.heartbeat_rotate': return 'Replaced a heartbeat ping URL';
     case 'incident.acknowledge': return 'Acknowledged an incident';
     case 'incident.resolve': return 'Resolved an incident';
     case 'incident.note': return 'Added an incident note';

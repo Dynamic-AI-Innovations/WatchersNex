@@ -77,14 +77,22 @@ const EVENT_LABEL: Record<string, string> = {
   reopened: 'Reopened',
 };
 
+const NOTICE_KIND: Record<string, string> = {
+  opened: 'outage',
+  resolved: 'recovery',
+  acknowledged: 'acknowledgement',
+  severity_changed: 'severity change',
+};
+
 function describe(event: IncidentDetail['timeline'][number]): string {
   const d = event.details as Record<string, unknown>;
   if (event.type === 'opened') return `${String(d.message ?? '')} Confirmed from ${String(d.region ?? 'the probe region')}.`;
   if (event.type === 'notified') {
-    const kind = d.event === 'resolved' ? 'recovery' : 'outage';
+    const kind = NOTICE_KIND[String(d.event)] ?? 'outage';
     if (d.channel && d.channel !== 'email') {
       const where = d.channel === 'slack' ? 'Slack' : d.channel === 'teams' ? 'Microsoft Teams' : 'Webhook';
-      return `${where} “${String(d.name ?? '')}” (${kind}): ${d.ok ? 'delivered' : `not delivered. ${String(d.detail ?? '')}`}`;
+      const tries = typeof d.attempts === 'number' && d.attempts > 1 ? ` after ${d.attempts} attempts` : '';
+      return `${where} “${String(d.name ?? '')}” (${kind}): ${d.ok ? `delivered${tries}` : `not delivered${tries}. ${String(d.detail ?? '')}`}`;
     }
     return `Email to ${String(d.recipients ?? 0)} recipient(s) (${kind}).`;
   }
