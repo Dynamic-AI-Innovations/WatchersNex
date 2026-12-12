@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -59,6 +59,21 @@ const dnsConfig = z
   })
   .strict();
 
+/*
+ * Heartbeat monitors (push): the customer's job calls a secret URL every
+ * period. The service is down when a ping is more than period + grace late,
+ * or when the job reports a failure. Checked every minute regardless of plan
+ * interval, since a check only reads a database row.
+ */
+const heartbeatConfig = z
+  .object({
+    periodSeconds: z.number().int().min(60, 'must be at least 1 minute').max(30 * 86400, 'must be at most 30 days').default(3600),
+    graceSeconds: z.number().int().min(0).max(86400, 'must be at most 1 day').default(300),
+  })
+  .strict();
+export const HEARTBEAT_TARGET = 'heartbeat';
+const newHeartbeatToken = () => randomBytes(32).toString('base64url');
+
 const common = {
   name: z.string().trim().min(1).max(120),
   intervalSeconds: z.union([z.literal(60), z.literal(300), z.literal(600)]),
@@ -75,6 +90,12 @@ export const createMonitorSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('ssl'), target: hostname, config: sslConfig.default({} as never), authorisationAttested: attested, ...common }),
   z.object({ type: z.literal('dns'), target: hostname, config: dnsConfig.default({} as never), authorisationAttested: attested, ...common }),
+  // No target to attest: WatchersNex sends nothing, the customer's job calls in.
+  z.object({
+    type: z.literal('heartbeat'), config: heartbeatConfig.default({} as never), name: common.name, criticality: common.criticality,
+    // Accepted for a uniform client, ignored: heartbeats are evaluated every minute.
+    intervalSeconds: common.intervalSeconds.optional(),
+  }),
 ]);
 
 export const updateMonitorSchema = z
@@ -152,11 +173,14 @@ export class MonitorsService {
   }
 
   async create(orgId: string, userId: string, input: CreateMonitor, meta: RequestMeta) {
-    await this.assertTargetAllowed(input.type, input.target);
+    const isHeartbeat = input.type === 'heartbeat';
+    const target = isHeartbeat ? HEARTBEAT_TARGET : input.target;
+    const intervalSeconds = isHeartbeat ? 60 : input.intervalSeconds;
+    if (!isHeartbeat) await this.assertTargetAllowed(input.type, input.target);
     const id = randomUUID();
     return withTenant(this.db, orgId, async (tx) => {
       const limits = await this.planLimits(tx, orgId);
-      if (input.intervalSeconds < limits.min_interval_seconds) {
+      if (!isHeartbeat && intervalSeconds < limits.min_interval_seconds) {
         throw new ProblemException(422, 'plan-limit', 'Not available on your plan', `Your plan's shortest check interval is ${limits.min_interval_seconds / 60} minutes.`, [
           { field: 'intervalSeconds', message: 'is shorter than your plan allows' },
         ]);
@@ -172,19 +196,22 @@ export class MonitorsService {
       await tx
         .insertInto('monitors')
         .values({
-          id, organisation_id: orgId, name: input.name, type: input.type, target: input.target,
-          config: JSON.stringify(input.config), interval_seconds: input.intervalSeconds, criticality: input.criticality,
+          id, organisation_id: orgId, name: input.name, type: input.type, target,
+          config: JSON.stringify(input.config), interval_seconds: intervalSeconds, criticality: input.criticality,
           created_by: userId, authorisation_attested_at: new Date(),
         })
         .execute();
       await tx.insertInto('monitor_states').values({ monitor_id: id, organisation_id: orgId }).execute();
+      if (isHeartbeat) {
+        await tx.insertInto('heartbeats').values({ monitor_id: id, organisation_id: orgId, token: newHeartbeatToken() }).execute();
+      }
       if (input.type === 'api') {
         await this.assertMethodAllowed(tx, input.target, input.config.method);
         if (input.secretHeaders.length) await this.replaceSecrets(tx, orgId, id, input.secretHeaders, input.config.headers);
       }
       // Secret values never reach the audit log; only their names do.
       await this.audit(tx, orgId, userId, 'monitor.create', id, meta, {
-        name: input.name, type: input.type, target: input.target,
+        name: input.name, type: input.type, target,
         ...(input.type === 'api' ? { secretHeaders: input.secretHeaders.map((h) => h.name) } : {}),
       });
       return this.getOne(tx, id);
@@ -245,7 +272,8 @@ export class MonitorsService {
       }
       let config: unknown;
       if (input.config) {
-        const schema = existing.type === 'ssl' ? sslConfig : existing.type === 'dns' ? dnsConfig : existing.type === 'api' ? apiConfig : httpConfig;
+        const schema =
+          existing.type === 'ssl' ? sslConfig : existing.type === 'dns' ? dnsConfig : existing.type === 'api' ? apiConfig : existing.type === 'heartbeat' ? heartbeatConfig : httpConfig;
         // Merge onto the saved settings; an explicit null removes a setting (e.g. clearing the keyword).
         const merged: Record<string, unknown> = { ...(existing.config as object), ...input.config };
         for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
@@ -260,6 +288,8 @@ export class MonitorsService {
         await this.assertMethodAllowed(tx, existing.target, effective.method);
         if (input.secretHeaders) await this.replaceSecrets(tx, orgId, monitorId, input.secretHeaders, effective.headers ?? {});
       }
+      // Heartbeats are evaluated every minute; their schedule is the period in config.
+      if (existing.type === 'heartbeat') input = { ...input, intervalSeconds: undefined };
       if (input.intervalSeconds) {
         const limits = await this.planLimits(tx, orgId);
         if (input.intervalSeconds < limits.min_interval_seconds) {
@@ -338,6 +368,39 @@ export class MonitorsService {
     });
   }
 
+  /** The ping token is a credential (anyone with it can report the job's health), so only admins read it. */
+  async heartbeat(orgId: string, monitorId: string) {
+    if (!isUuid(monitorId)) throw notFound();
+    return withTenant(this.db, orgId, async (tx) => {
+      const row = await tx
+        .selectFrom('heartbeats as h')
+        .innerJoin('monitors as m', 'm.id', 'h.monitor_id')
+        .select(['h.token', 'h.last_ping_at', 'h.last_fail_at', 'h.ping_count'])
+        .where('h.monitor_id', '=', monitorId)
+        .where('m.deleted_at', 'is', null)
+        .executeTakeFirst();
+      if (!row) throw notFound();
+      return { token: row.token, pingPath: `/v1/heartbeat/${row.token}`, lastPingAt: row.last_ping_at, lastFailAt: row.last_fail_at, pingCount: Number(row.ping_count) };
+    });
+  }
+
+  /** Replaces the ping token; the old URL stops working at once. */
+  async rotateHeartbeat(orgId: string, userId: string, monitorId: string, meta: RequestMeta) {
+    if (!isUuid(monitorId)) throw notFound();
+    await withTenant(this.db, orgId, async (tx) => {
+      const row = await tx
+        .updateTable('heartbeats')
+        .set({ token: newHeartbeatToken() })
+        .where('monitor_id', '=', monitorId)
+        .where((eb) => eb.exists(eb.selectFrom('monitors').select('id').where('id', '=', monitorId).where('deleted_at', 'is', null)))
+        .returning('monitor_id')
+        .executeTakeFirst();
+      if (!row) throw notFound();
+      await this.audit(tx, orgId, userId, 'monitor.heartbeat_rotate', monitorId, meta, {});
+    });
+    return this.heartbeat(orgId, monitorId);
+  }
+
   async overview(orgId: string) {
     return withTenant(this.db, orgId, async (tx) => {
       const states = await tx
@@ -397,7 +460,8 @@ export class MonitorsService {
 
   /** Secret header names (never values) and whether a maintenance window covers the monitor now. */
   private async extras(tx: Tx, monitorIds: string[]) {
-    if (!monitorIds.length) return () => ({ secretHeaderNames: [] as string[], inMaintenance: false });
+    if (!monitorIds.length) return () => ({ secretHeaderNames: [] as string[], inMaintenance: false, heartbeat: null as null | { lastPingAt: Date | null; lastFailAt: Date | null; pingCount: number } });
+    const beats = await tx.selectFrom('heartbeats').select(['monitor_id', 'last_ping_at', 'last_fail_at', 'ping_count']).where('monitor_id', 'in', monitorIds).execute();
     const secrets = await tx.selectFrom('monitor_secrets').select(['monitor_id', 'header_name']).where('monitor_id', 'in', monitorIds).orderBy('header_name').execute();
     const windows = await tx
       .selectFrom('maintenance_windows')
@@ -411,6 +475,7 @@ export class MonitorsService {
     return (id: string) => ({
       secretHeaderNames: secrets.filter((s) => s.monitor_id === id).map((s) => s.header_name),
       inMaintenance: allCovered || covered.has(id),
+      heartbeat: ((b) => (b ? { lastPingAt: b.last_ping_at, lastFailAt: b.last_fail_at, pingCount: Number(b.ping_count) } : null))(beats.find((b) => b.monitor_id === id)),
     });
   }
 

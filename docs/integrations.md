@@ -22,7 +22,7 @@ Routes that accept keys:
 
 | Area | Routes |
 | --- | --- |
-| Services | `GET/POST /monitors`, `GET/PATCH/DELETE /monitors/:id`, `POST /monitors/:id/pause`, `POST /monitors/:id/resume`, `GET /overview` |
+| Services | `GET/POST /monitors`, `GET/PATCH/DELETE /monitors/:id`, `POST /monitors/:id/pause`, `POST /monitors/:id/resume`, `GET /monitors/:id/heartbeat`, `POST /monitors/:id/heartbeat/rotate`, `GET /overview` |
 | Incidents | `GET /incidents`, `GET /incidents/:id`, `POST .../acknowledge`, `.../resolve`, `.../assign`, `.../notes`, `PATCH /incidents/:id` |
 | Maintenance | `GET/POST /maintenance-windows`, `POST /maintenance-windows/:id/cancel` (for example, from a deploy pipeline) |
 | Reliability | `GET/POST/PUT/DELETE /slos`, `GET /reliability?days=30`, `GET/POST/DELETE /dependencies` |
@@ -45,8 +45,18 @@ creator, not the key. The key's last use time and IP are recorded on the key.
 
 ## Alert channels
 
-Channels receive incident **opened** and **resolved** events, filtered by a
-minimum severity, alongside alert-rule emails.
+Each channel chooses which events it receives (`notifyOn`) and a minimum
+severity. Alert-rule emails are sent as well.
+
+| `notifyOn` value | Events |
+| --- | --- |
+| `opened` | `incident.opened` |
+| `resolved` | `incident.resolved`, automatic recovery or resolved by a person (`actor` set) |
+| `updated` | `incident.acknowledged`, `incident.severity_changed` |
+| `slo` | `slo.fast_burn`, `slo.exhausted` |
+
+A channel that was sent an incident receives that incident's later events even
+if the severity drops below the channel's minimum.
 
 | Type | URL accepted |
 | --- | --- |
@@ -59,24 +69,39 @@ Every channel follows these rules:
   characters) is ever shown.
 - Deliveries pass the same SSRF guard as monitors and are never redirected.
 - A delivery times out after 10 s and counts as successful on any 2xx response.
-- A failed delivery is retried once. The outcome is recorded on the channel
-  and in the incident timeline.
+- Deliveries are queued in the database in the same transaction as the event,
+  then sent by the worker, so a slow receiver never delays checks.
+- A failed delivery is retried after 30 s, 2 min, 10 min, 30 min and 2 h,
+  making 6 attempts in all. Every retry uses the same `X-WatchersNex-Delivery`
+  ID.
+- The channel shows the latest attempt. The incident timeline records the final
+  outcome once.
+- Turning a channel off cancels its queued deliveries.
 
 ### Webhook payload
 
 ```json
 {
   "id": "delivery uuid",
-  "event": "incident.opened | incident.resolved | test",
+  "event": "incident.opened | incident.acknowledged | incident.severity_changed | incident.resolved | slo.fast_burn | slo.exhausted | test",
   "occurredAt": "2026-12-02T10:00:00.000Z",
   "organisationId": "…",
   "summary": "[SEV2] INC-12: Checkout is down",
   "incident": { "id": "…", "number": 12, "title": "Checkout is down", "severity": "sev2", "status": "open",
                 "startedAt": "…", "resolvedAt": null, "url": "https://…/incidents/…" },
   "service": { "id": "…", "name": "Checkout" },
+  "actor": null,
+  "change": null,
+  "slo": null,
   "message": "HTTP 503 (expected 200-399)."
 }
 ```
+
+- `actor` is `{ "name": "…" }` for acknowledgements, severity changes and
+  manual resolves.
+- `change` is `{ "from": "sev1", "to": "sev3" }` for severity changes.
+- SLO events have `incident: null` and an `slo` object:
+  `{ id, name, target, windowDays, availability, errorBudgetRemaining, burnRate1h, url }`.
 
 Headers sent with each delivery:
 - `X-WatchersNex-Event`
@@ -117,8 +142,13 @@ Reject stale timestamps to prevent replays, and de-duplicate on the delivery
   - `at-risk`: under 25 % of the budget left, or a fast burn
   - `exhausted`
   - `no-data`
-- Fast-burn **alerts** are not sent yet. The status is visible in the app and
-  the API.
+- **SLO alerts.** The worker checks every SLO once a minute. It alerts when an
+  SLO starts a fast burn or runs out of budget:
+  - by email, to alert rules that include "SLO alerts";
+  - to channels whose `notifyOn` includes `slo`.
+- Each condition alerts once. A fast burn clears only when the burn rate is
+  back under 14.4 and at least an hour has passed. Severity follows the
+  service's importance: critical is SEV1, standard SEV2, low SEV3.
 
 `GET /reliability?days=N` (N from 1 to 90) returns MTTD, MTTA and MTTR, along
 with incident counts by severity and weekly trends.
@@ -132,3 +162,36 @@ on another.
   - each service's direct dependencies
   - `impactedBy`: failing services it depends on, directly or through others
   - for a failing service, `affects`: everything downstream of it
+
+## Heartbeat monitors
+
+A heartbeat service watches a job that runs on a schedule, such as a backup, a
+cron task or a queue consumer. WatchersNex sends nothing to the job. Instead,
+the job calls a private ping URL each time it runs.
+
+```
+POST /v1/orgs/:orgId/monitors   {"type": "heartbeat", "name": "Nightly backup",
+                     "config": {"periodSeconds": 86400, "graceSeconds": 1800}}
+```
+
+- `periodSeconds` is how often the job runs, from 60 s to 30 days.
+  `graceSeconds` is extra time allowed for a late run, up to 1 day.
+- The service goes **down** when no ping arrives within period + grace of the
+  last one, or of creation if no ping has arrived yet. It also goes down when
+  the job reports a failure. The usual two-check confirmation applies.
+  Heartbeats are evaluated every minute, so the plan's check interval does not
+  apply.
+- Ping URL: `https://<app>/api/v1/heartbeat/<token>`. Append `/fail` to
+  report a failed run. GET and POST both work, and no session or API key is
+  needed.
+- Pings are limited to 60 a minute per token. An unknown token, or a paused or
+  deleted service, answers 404.
+- The token is a credential. Only owners and admins can read it, from
+  `GET /monitors/:id/heartbeat` or the service page. Replacing it with
+  `POST /monitors/:id/heartbeat/rotate` retires the old URL at once. Ping URLs
+  are left out of request logs.
+
+```
+0 2 * * * /usr/local/bin/backup.sh && curl -fsS -m 10 --retry 3 -o /dev/null https://<app>/api/v1/heartbeat/<token> \
+  || curl -fsS -m 10 --retry 3 -o /dev/null https://<app>/api/v1/heartbeat/<token>/fail
+```

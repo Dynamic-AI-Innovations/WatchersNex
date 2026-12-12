@@ -6,7 +6,8 @@ import tls from 'node:tls';
 import { parseTargetUrl, PUBLIC_ONLY, resolveTarget, TargetPolicy, TargetRejected } from './ssrf.js';
 
 export type FailureClass =
-  | 'dns' | 'blocked' | 'connect' | 'tls' | 'timeout' | 'status' | 'assertion' | 'cert_expiring' | 'error';
+  | 'dns' | 'blocked' | 'connect' | 'tls' | 'timeout' | 'status' | 'assertion' | 'cert_expiring' | 'error'
+  | 'missed' | 'reported';
 
 export interface CheckResult {
   outcome: 'up' | 'down';

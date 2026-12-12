@@ -73,7 +73,7 @@ export interface Database {
     id: string;
     organisation_id: string;
     name: string;
-    type: 'http' | 'api' | 'ssl' | 'dns';
+    type: 'http' | 'api' | 'ssl' | 'dns' | 'heartbeat';
     target: string;
     config: unknown;
     interval_seconds: number;
@@ -246,9 +246,34 @@ export interface Database {
     /** numeric(6,3): pg returns it as a string */
     target: string | number;
     window_days: number;
+    alert_state: Generated<'ok' | 'fast-burn' | 'exhausted'>;
+    alert_changed_at: Date | null;
     created_by: string;
     created_at: Generated<Date>;
     updated_at: Generated<Date>;
+  };
+  notification_jobs: {
+    id: string;
+    organisation_id: string;
+    channel_id: string;
+    incident_id: string | null;
+    event: 'incident.opened' | 'incident.acknowledged' | 'incident.severity_changed' | 'incident.resolved' | 'slo.fast_burn' | 'slo.exhausted';
+    payload: unknown;
+    status: Generated<'pending' | 'delivered' | 'failed' | 'cancelled'>;
+    attempts: Generated<number>;
+    next_attempt_at: Generated<Date>;
+    last_error: string | null;
+    created_at: Generated<Date>;
+    finished_at: Date | null;
+  };
+  heartbeats: {
+    monitor_id: string;
+    organisation_id: string;
+    token: string;
+    last_ping_at: Date | null;
+    last_fail_at: Date | null;
+    ping_count: Generated<string | number>;
+    created_at: Generated<Date>;
   };
   service_dependencies: {
     organisation_id: string;

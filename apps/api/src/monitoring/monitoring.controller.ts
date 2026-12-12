@@ -52,6 +52,18 @@ export class MonitoringController {
     return this.monitors.update(orgId, s.user.id, monitorId, parseBody(updateMonitorSchema, body), requestMeta(req));
   }
 
+  @Get('monitors/:monitorId/heartbeat')
+  async heartbeat(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('monitorId') monitorId: string) {
+    await this.orgs.requireRole(s, orgId, [...MANAGE]);
+    return this.monitors.heartbeat(orgId, monitorId);
+  }
+
+  @Post('monitors/:monitorId/heartbeat/rotate')
+  async rotateHeartbeat(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('monitorId') monitorId: string, @Req() req: Request) {
+    await this.orgs.requireRole(s, orgId, [...MANAGE]);
+    return this.monitors.rotateHeartbeat(orgId, s.user.id, monitorId, requestMeta(req));
+  }
+
   @Post('monitors/:monitorId/pause')
   async pause(@CurrentSession() s: ResolvedSession, @Param('orgId') orgId: string, @Param('monitorId') monitorId: string, @Req() req: Request) {
     await this.orgs.requireRole(s, orgId, [...MANAGE]);

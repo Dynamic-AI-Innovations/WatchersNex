@@ -17,7 +17,7 @@ const TEAMS_HOST_SUFFIXES = ['.webhook.office.com', '.logic.azure.com', '.api.po
 const base = {
   name: z.string().trim().min(1).max(120),
   minSeverity: z.enum(['sev1', 'sev2', 'sev3', 'sev4']).default('sev4'),
-  notifyOn: z.array(z.enum(['opened', 'resolved'])).min(1, 'choose at least one event').max(2).default(['opened', 'resolved']),
+  notifyOn: z.array(z.enum(['opened', 'resolved', 'updated', 'slo'])).min(1, 'choose at least one event').max(4).transform((a) => [...new Set(a)]).default(['opened', 'resolved']),
   enabled: z.boolean().default(true),
 };
 export const createChannelSchema = z.object({ ...base, type: z.enum(['webhook', 'slack', 'teams']), url: z.string().trim().min(1).max(2000) });

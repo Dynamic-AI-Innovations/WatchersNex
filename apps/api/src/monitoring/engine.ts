@@ -3,7 +3,7 @@ import { sql } from 'kysely';
 import type { Logger } from 'pino';
 import { Db, Tx, withAppRole, withTenant } from '../db/database.js';
 import type { EmailSender } from '../email/email.js';
-import { dispatchToChannels } from '../integrations/delivery.js';
+import { enqueueNotice } from '../integrations/delivery.js';
 import { resolveRecipients } from './alert-policies.service.js';
 import { CheckResult, runDnsCheck, runHttpCheck, runSslCheck } from './checks.js';
 import { evaluate, MonitorState, severityFor } from './evaluator.js';
@@ -13,7 +13,7 @@ import { PUBLIC_ONLY, TargetPolicy } from './ssrf.js';
 export interface DueMonitor {
   id: string;
   organisation_id: string;
-  type: 'http' | 'api' | 'ssl' | 'dns';
+  type: 'http' | 'api' | 'ssl' | 'dns' | 'heartbeat';
   target: string;
   config: Record<string, unknown>;
   interval_seconds: number;
@@ -77,7 +77,8 @@ export class MonitoringEngine {
   private async process(monitor: DueMonitor): Promise<void> {
     try {
       const attempts: Attempt[] = [{ attempt: 1, checkedAt: new Date(), result: await this.check(monitor) }];
-      if (attempts[0]!.result.outcome === 'down') {
+      // A heartbeat's state is already in the database; re-reading it 15 s later adds nothing.
+      if (attempts[0]!.result.outcome === 'down' && monitor.type !== 'heartbeat') {
         await sleep(this.retryDelayMs);
         attempts.push({ attempt: 2, checkedAt: new Date(), result: await this.check(monitor) });
       }
@@ -108,7 +109,23 @@ export class MonitoringEngine {
         return runSslCheck(monitor.target, config, this.policy);
       case 'dns':
         return runDnsCheck(monitor.target, config);
+      case 'heartbeat':
+        return this.heartbeatCheck(monitor);
     }
+  }
+
+  /**
+   * Heartbeat monitors are push-based: the customer's job calls its ping URL.
+   * Down when the last ping is older than the period plus grace (counted from
+   * creation until the first ping), or when the job reported a failure after
+   * its last successful ping.
+   */
+  private async heartbeatCheck(monitor: DueMonitor): Promise<CheckResult> {
+    const config = monitor.config as { periodSeconds?: number; graceSeconds?: number };
+    const row = await withTenant(this.options.db, monitor.organisation_id, (tx) =>
+      tx.selectFrom('heartbeats').select(['last_ping_at', 'last_fail_at', 'created_at']).where('monitor_id', '=', monitor.id).executeTakeFirst(),
+    );
+    return evaluateHeartbeat(row, Number(config.periodSeconds ?? 3600), Number(config.graceSeconds ?? 300), new Date());
   }
 
   /** Secret header values exist only in memory for the duration of a check. */
@@ -241,12 +258,25 @@ export class MonitoringEngine {
 
       if (!event) return undefined;
       const recipients = await resolveRecipients(tx, event.severity as 'sev1' | 'sev2' | 'sev3' | 'sev4', event.kind);
-      return { event, recipients, result: final.result, serviceName: await this.monitorName(tx, monitor.id) };
+      // Slack, Teams and webhooks: queued with the incident change, sent by the Notifier (TD-015).
+      await enqueueNotice(tx, {
+        event: event.kind === 'opened' ? 'incident.opened' : 'incident.resolved',
+        organisationId: monitor.organisation_id,
+        occurredAt: final.checkedAt.toISOString(),
+        incident: {
+          id: event.incidentId, number: event.number, title: event.title, severity: event.severity as 'sev1' | 'sev2' | 'sev3' | 'sev4',
+          status: event.kind === 'opened' ? 'open' : 'resolved', startedAt: event.startedAt.toISOString(),
+          resolvedAt: event.kind === 'resolved' ? final.checkedAt.toISOString() : null,
+          url: `${this.options.appBaseUrl}/o/${monitor.organisation_id}/incidents/${event.incidentId}`,
+        },
+        service: { id: monitor.id, name: await this.monitorName(tx, monitor.id) },
+        message: final.result.message,
+      });
+      return { event, recipients, result: final.result };
     });
 
     if (notify) {
       await this.sendIncidentEmails(monitor, notify.event, notify.recipients, notify.result);
-      await this.sendToChannels(monitor, notify.event, notify.serviceName, notify.result, final.checkedAt);
     }
   }
 
@@ -273,34 +303,6 @@ export class MonitoringEngine {
       .insertInto('incident_events')
       .values({ id: randomUUID(), organisation_id: organisationId, incident_id: incidentId, type, details: JSON.stringify(details) })
       .execute();
-  }
-
-  /** Slack, Teams and webhook channels; failures are recorded, never thrown. */
-  private async sendToChannels(
-    monitor: DueMonitor,
-    event: { kind: 'opened' | 'resolved'; incidentId: string; number: number; title: string; severity: string; startedAt: Date },
-    serviceName: string,
-    result: CheckResult,
-    checkedAt: Date,
-  ): Promise<void> {
-    try {
-      await dispatchToChannels(
-        { db: this.options.db, box: this.options.box, logger: this.options.logger, policy: this.policy, retryDelayMs: Math.min(this.retryDelayMs, 2_000) },
-        {
-          event: event.kind === 'opened' ? 'incident.opened' : 'incident.resolved',
-          organisationId: monitor.organisation_id,
-          incident: {
-            id: event.incidentId, number: event.number, title: event.title, severity: event.severity as 'sev1' | 'sev2' | 'sev3' | 'sev4',
-            status: event.kind === 'opened' ? 'open' : 'resolved', startedAt: event.startedAt, resolvedAt: event.kind === 'resolved' ? checkedAt : null,
-            url: `${this.options.appBaseUrl}/o/${monitor.organisation_id}/incidents/${event.incidentId}`,
-          },
-          service: { id: monitor.id, name: serviceName },
-          message: result.message,
-        },
-      );
-    } catch (error) {
-      this.options.logger.error({ err: error, incidentId: event.incidentId }, 'channel dispatch failed');
-    }
   }
 
   /** Delivery failures are logged per recipient and never undo the incident. */
@@ -333,4 +335,38 @@ export class MonitoringEngine {
       this.incidentEvent(tx, monitor.organisation_id, event.incidentId, 'notified', { channel: 'email', event: event.kind, recipients: sent }),
     );
   }
+}
+
+/** Pure heartbeat rule, exported for tests. */
+export function evaluateHeartbeat(
+  row: { last_ping_at: Date | null; last_fail_at: Date | null; created_at: Date } | undefined,
+  periodSeconds: number,
+  graceSeconds: number,
+  now: Date,
+): CheckResult {
+  if (!row) return { outcome: 'down', failureClass: 'error', latencyMs: 0, message: 'Heartbeat settings are missing. Edit and save the service again.' };
+  if (row.last_fail_at && (!row.last_ping_at || row.last_fail_at > row.last_ping_at)) {
+    return { outcome: 'down', failureClass: 'reported', latencyMs: 0, message: `The job reported a failure at ${row.last_fail_at.toISOString()} (UTC).` };
+  }
+  const since = row.last_ping_at ?? row.created_at;
+  const late = now.getTime() - since.getTime() - (periodSeconds + graceSeconds) * 1000;
+  if (late > 0) {
+    return {
+      outcome: 'down', failureClass: 'missed', latencyMs: 0,
+      message: row.last_ping_at
+        ? `No ping since ${row.last_ping_at.toISOString()} (UTC). Expected every ${describeSeconds(periodSeconds)}, with ${describeSeconds(graceSeconds)} grace.`
+        : `No ping received yet. Expected one within ${describeSeconds(periodSeconds + graceSeconds)} of creating the service.`,
+    };
+  }
+  return {
+    outcome: 'up', latencyMs: 0,
+    message: row.last_ping_at ? `Last ping at ${row.last_ping_at.toISOString()} (UTC).` : 'Waiting for the first ping.',
+  };
+}
+
+function describeSeconds(seconds: number): string {
+  if (seconds % 86400 === 0) return `${seconds / 86400} day${seconds === 86400 ? '' : 's'}`;
+  if (seconds % 3600 === 0) return `${seconds / 3600} hour${seconds === 3600 ? '' : 's'}`;
+  if (seconds % 60 === 0) return `${seconds / 60} minute${seconds === 60 ? '' : 's'}`;
+  return `${seconds} seconds`;
 }

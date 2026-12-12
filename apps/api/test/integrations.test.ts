@@ -10,7 +10,7 @@ import { loadConfig } from '../src/config/config.js';
 import { createDb, Db } from '../src/db/database.js';
 import { InMemoryEmailSender } from '../src/email/email.js';
 import { PwnedPasswordsChecker } from '../src/identity/breach.js';
-import { buildRequest, signPayload } from '../src/integrations/delivery.js';
+import { buildRequest, MAX_ATTEMPTS, Notifier, signPayload } from '../src/integrations/delivery.js';
 import { MonitoringEngine } from '../src/monitoring/engine.js';
 import { reachable, sloStatus } from '../src/reliability/reliability.service.js';
 import { as, createUser, PASSWORD, TestUser } from './support/accounts.js';
@@ -31,7 +31,7 @@ describe('pure rules', () => {
   it('escapes customer text in Slack messages and builds a Teams adaptive card', () => {
     const notice = {
       event: 'incident.opened' as const, organisationId: randomUUID(), message: 'HTTP 503',
-      incident: { id: randomUUID(), number: 7, title: '<script>&API is down', severity: 'sev1' as const, status: 'open' as const, startedAt: new Date(), resolvedAt: null, url: 'https://app.test/i/7' },
+      incident: { id: randomUUID(), number: 7, title: '<script>&API is down', severity: 'sev1' as const, status: 'open' as const, startedAt: new Date().toISOString(), resolvedAt: null, url: 'https://app.test/i/7' },
     };
     const slack = JSON.parse(buildRequest('slack', notice).body);
     expect(slack.text).toContain('&lt;script&gt;&amp;API is down');
@@ -90,6 +90,7 @@ describe('API keys, alert channels, SLOs, reliability metrics, dependencies', ()
   let admin: Pool;
   let db: Db;
   let engine: MonitoringEngine;
+  let notifier: Notifier;
   let fixture: Fixture;
   let hook: Fixture;
   let owner: TestUser;
@@ -132,6 +133,7 @@ describe('API keys, alert channels, SLOs, reliability metrics, dependencies', ()
       db, email, logger: pino({ level: 'silent' }), region: 'test-region', appBaseUrl: 'https://app.test',
       policy: LOOPBACK_FIXTURE_ONLY, retryDelayMs: 0, box: new SecretBox(KEY),
     });
+    notifier = new Notifier({ db, box: new SecretBox(KEY), logger: pino({ level: 'silent' }), policy: LOOPBACK_FIXTURE_ONLY, backoffSeconds: [0] });
     owner = await createUser(http, email, 'Integrator');
     orgId = await newOrg(owner, 'Integrations Co');
     base = `/v1/orgs/${orgId}`;
@@ -255,9 +257,12 @@ describe('API keys, alert channels, SLOs, reliability metrics, dependencies', ()
       fixture.status = 503;
       const before = hook.hits;
       for (let i = 0; i < 3; i++) await tick(low);
+      await notifier.tick();
       expect(hook.hits).toBe(before); // sev3 is below the channel's threshold
 
       for (let i = 0; i < 3; i++) await tick(important);
+      expect(hook.hits).toBe(before); // queued, not sent inline by the check worker
+      await notifier.tick();
       expect(hook.hits).toBe(before + 1);
       const payload = JSON.parse(hook.last!.body);
       expect(payload).toMatchObject({ event: 'incident.opened', service: { id: important, name: 'Checkout' }, incident: { severity: 'sev2', status: 'open' } });
@@ -267,6 +272,7 @@ describe('API keys, alert channels, SLOs, reliability metrics, dependencies', ()
 
       fixture.status = 200;
       for (let i = 0; i < 3; i++) await tick(important);
+      await notifier.tick();
       expect(JSON.parse(hook.last!.body).event).toBe('incident.resolved');
       const channel = (await as(http, owner).get(`/v1/orgs/${org}/channels`).expect(200)).body.items.find((c: { id: string }) => c.id === ch.id);
       expect(channel.lastDelivery.ok).toBe(true);

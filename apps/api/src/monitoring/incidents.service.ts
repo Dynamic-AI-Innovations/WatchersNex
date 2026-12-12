@@ -5,6 +5,8 @@ import { ProblemException } from '../common/problem.filter.js';
 import { Db, isUuid, Tx, withTenant } from '../db/database.js';
 import { DB } from '../db/database.module.js';
 import type { RequestMeta } from '../identity/auth.service.js';
+import { APP_CONFIG, AppConfig } from '../config/config.js';
+import { enqueueNotice, NoticeEvent, Severity } from '../integrations/delivery.js';
 
 export const noteSchema = z.object({ text: z.string().trim().min(1).max(2000) });
 export const assignSchema = z.object({ userId: z.string().uuid().nullable() });
@@ -17,7 +19,10 @@ function notFound(): ProblemException {
 
 @Injectable()
 export class IncidentsService {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
 
   async list(orgId: string, status: 'open' | 'resolved' | 'all') {
     return withTenant(this.db, orgId, async (tx) => {
@@ -72,6 +77,7 @@ export class IncidentsService {
       if (!updated.numUpdatedRows) throw conflict('Only an open incident can be acknowledged.');
       await this.event(tx, orgId, incidentId, 'acknowledged', userId, {});
       await this.audit(tx, orgId, userId, 'incident.acknowledge', incidentId, meta);
+      await this.notify(tx, orgId, incidentId, userId, 'incident.acknowledged');
     });
   }
 
@@ -97,6 +103,7 @@ export class IncidentsService {
         .execute();
       await this.event(tx, orgId, incidentId, 'resolved', userId, { automatic: false });
       await this.audit(tx, orgId, userId, 'incident.resolve', incidentId, meta);
+      await this.notify(tx, orgId, incidentId, userId, 'incident.resolved');
     });
   }
 
@@ -136,6 +143,7 @@ export class IncidentsService {
       await tx.updateTable('incidents').set({ severity }).where('id', '=', incidentId).execute();
       await this.event(tx, orgId, incidentId, 'severity_changed', userId, { from: current.severity, to: severity });
       await this.audit(tx, orgId, userId, 'incident.severity', incidentId, meta);
+      await this.notify(tx, orgId, incidentId, userId, 'incident.severity_changed', { from: current.severity, to: severity });
     });
   }
 
@@ -147,6 +155,30 @@ export class IncidentsService {
       await work(tx);
     });
     return this.get(orgId, incidentId);
+  }
+
+  /** Queues Slack, Teams and webhook messages for a manual action, in the same transaction. */
+  private async notify(tx: Tx, orgId: string, incidentId: string, userId: string, event: NoticeEvent, change?: { from: Severity; to: Severity }) {
+    const i = await tx
+      .selectFrom('incidents as i')
+      .innerJoin('monitors as m', 'm.id', 'i.monitor_id')
+      .select(['i.id', 'i.number', 'i.title', 'i.severity', 'i.status', 'i.started_at', 'i.resolved_at', 'm.id as monitorId', 'm.name as monitorName'])
+      .where('i.id', '=', incidentId)
+      .executeTakeFirstOrThrow();
+    const actor = await tx.selectFrom('users').select('name').where('id', '=', userId).executeTakeFirst();
+    await enqueueNotice(tx, {
+      event,
+      organisationId: orgId,
+      occurredAt: new Date().toISOString(),
+      incident: {
+        id: i.id, number: i.number, title: i.title, severity: i.severity, status: i.status,
+        startedAt: i.started_at.toISOString(), resolvedAt: i.resolved_at?.toISOString() ?? null,
+        url: `${this.config.APP_BASE_URL}/o/${orgId}/incidents/${i.id}`,
+      },
+      service: { id: i.monitorId, name: i.monitorName },
+      actor: { name: actor?.name ?? 'A team member' },
+      ...(change ? { change } : {}),
+    });
   }
 
   private async event(tx: Tx, orgId: string, incidentId: string, type: 'acknowledged' | 'resolved' | 'note' | 'assigned' | 'severity_changed', actorId: string, details: unknown) {

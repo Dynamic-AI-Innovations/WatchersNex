@@ -22,6 +22,7 @@ import { ReportsService } from './monitoring/reports.service.js';
 import { DOMAIN_LOOKUP, DomainsService, publicTxtLookup, TxtLookup } from './monitoring/domains.service.js';
 import { MaintenanceService } from './monitoring/maintenance.service.js';
 import { OperationsController, PublicStatusController } from './monitoring/operations.controller.js';
+import { HeartbeatController } from './monitoring/heartbeat.controller.js';
 import { StatusPagesService } from './monitoring/status-pages.service.js';
 import { MembersService } from './tenancy/members.service.js';
 import { OrgsController } from './tenancy/orgs.controller.js';
@@ -65,7 +66,7 @@ export class AppModule {
       module: AppModule,
       global: true,
       imports: [DatabaseModule],
-      controllers: [HealthController, AuthController, AccountController, MfaController, OrgsController, SettingsController, InvitationsController, MonitoringController, OperationsController, PublicStatusController, IntegrationsController, ReliabilityController],
+      controllers: [HealthController, AuthController, AccountController, MfaController, OrgsController, SettingsController, InvitationsController, MonitoringController, OperationsController, PublicStatusController, HeartbeatController, IntegrationsController, ReliabilityController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
         { provide: LOGGER, useValue: logger },

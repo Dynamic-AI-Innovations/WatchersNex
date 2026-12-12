@@ -32,7 +32,9 @@ export async function createApp(config: AppConfig, overrides: AppOverrides = {})
         return id;
       },
       // Health probes run every few seconds; logging them adds noise, not signal.
-      autoLogging: { ignore: (req) => req.url === '/healthz' || req.url === '/readyz' },
+      // Heartbeat pings are as frequent, and their URL is a credential.
+      autoLogging: { ignore: (req) => req.url === '/healthz' || req.url === '/readyz' || req.url?.startsWith('/v1/heartbeat/') === true },
+      serializers: { req: (req: { url?: string }) => ({ ...req, url: req.url?.replace(/(\/heartbeat\/)[^/?]+/, '$1[REDACTED]') }) },
     }),
   );
   app.setGlobalPrefix('v1', {

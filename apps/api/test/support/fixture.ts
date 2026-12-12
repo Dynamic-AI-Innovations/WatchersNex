@@ -21,18 +21,19 @@ export async function startFixture(): Promise<Fixture> {
     fixture.hits += 1;
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
+    // Record the request before answering, so a caller that has its response can read it.
     req.on('end', () => {
       fixture.last = { method: req.method ?? '', headers: req.headers, body: Buffer.concat(chunks).toString('utf8') };
+      setTimeout(() => {
+        if (fixture.redirectTo && req.url === '/') {
+          res.writeHead(302, { Location: fixture.redirectTo });
+          res.end();
+          return;
+        }
+        res.writeHead(fixture.status, { 'Content-Type': 'text/plain' });
+        res.end(fixture.body);
+      }, fixture.delayMs);
     });
-    setTimeout(() => {
-      if (fixture.redirectTo && req.url === '/') {
-        res.writeHead(302, { Location: fixture.redirectTo });
-        res.end();
-        return;
-      }
-      res.writeHead(fixture.status, { 'Content-Type': 'text/plain' });
-      res.end(fixture.body);
-    }, fixture.delayMs);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;

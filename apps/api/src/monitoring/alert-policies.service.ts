@@ -14,7 +14,7 @@ const email = z.string().trim().toLowerCase().email('must be a valid email addre
 export const alertPolicySchema = z.object({
   name: z.string().trim().min(1).max(120),
   minSeverity: z.enum(['sev1', 'sev2', 'sev3', 'sev4']).default('sev4'),
-  notifyOn: z.array(z.enum(['opened', 'resolved'])).min(1, 'choose at least one event').max(2).default(['opened', 'resolved']),
+  notifyOn: z.array(z.enum(['opened', 'resolved', 'slo'])).min(1, 'choose at least one event').max(3).transform((a) => [...new Set(a)]).default(['opened', 'resolved']),
   memberIds: z.array(z.string().uuid()).max(100).default([]),
   externalEmails: z.array(email).max(20).default([]),
   enabled: z.boolean().default(true),
@@ -30,11 +30,13 @@ function notFound(): ProblemException {
  * Who gets an incident email. Enabled policies whose severity threshold the
  * incident meets and whose events include this one contribute recipients;
  * member recipients must still belong to the organisation and be active.
- * With no enabled policy at all, owners and admins are alerted (the default).
+ * With no enabled policy at all, owners and admins are alerted about incidents
+ * (the default). SLO alerts go only to rules that ask for them.
  */
-export async function resolveRecipients(tx: Tx, severity: Severity, event: 'opened' | 'resolved'): Promise<string[]> {
+export async function resolveRecipients(tx: Tx, severity: Severity, event: 'opened' | 'resolved' | 'slo'): Promise<string[]> {
   const policies = await tx.selectFrom('alert_policies').selectAll().where('enabled', '=', true).execute();
   if (policies.length === 0) {
+    if (event === 'slo') return [];
     const rows = await tx
       .selectFrom('memberships as m')
       .innerJoin('users as u', 'u.id', 'm.user_id')
