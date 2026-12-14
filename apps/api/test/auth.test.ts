@@ -243,3 +243,51 @@ describe('authentication rate limits', () => {
     await admin.end();
   });
 });
+
+describe('client address through the web proxy (TD-016)', () => {
+  const SECRET = 'proxy-secret-for-tests-0123456789abcdef';
+
+  it('uses the signed visitor address, and ignores it unsigned or wrongly signed', async () => {
+    const admin = new Pool({ connectionString: inject('databaseUrl'), max: 1 });
+    await admin.query('DELETE FROM rate_limit_hits');
+    const app = await createApp(config({ AUTH_RATE_LIMIT_PER_MINUTE: '2', PROXY_SHARED_SECRET: SECRET }), { emailSender: new InMemoryEmailSender() });
+    await app.init();
+    const http = request(app.getHttpServer());
+    const attempt = (headers: Record<string, string>) => {
+      const req = http.post('/v1/auth/login');
+      for (const [k, v] of Object.entries(headers)) req.set(k, v);
+      return req.send({ email: 'nobody@example.test', password: 'whatever pw' }).then((r) => r.status);
+    };
+    const signed = (ip: string) => ({ 'X-WNX-Client-IP': ip, 'X-WNX-Proxy-Secret': SECRET });
+
+    // Two visitors behind the same proxy address each get their own limit.
+    expect([await attempt(signed('203.0.113.7')), await attempt(signed('203.0.113.7')), await attempt(signed('203.0.113.7'))]).toEqual([401, 401, 429]);
+    expect(await attempt(signed('2001:db8::1'))).toBe(401);
+
+    // Without the secret, a caller can't pick a fresh address per request to dodge the limit.
+    expect([
+      await attempt({ 'X-WNX-Client-IP': '198.51.100.1' }),
+      await attempt({ 'X-WNX-Client-IP': '198.51.100.2', 'X-WNX-Proxy-Secret': 'wrong-secret-wrong-secret-wrong-secret' }),
+      await attempt({ 'X-WNX-Client-IP': '198.51.100.3' }),
+    ]).toEqual([401, 401, 429]);
+    // A signed value that isn't an address is ignored too.
+    expect(await attempt(signed('not-an-ip'))).toBe(429);
+
+    await admin.query('DELETE FROM rate_limit_hits');
+    await app.close();
+    await admin.end();
+  });
+
+  it('ignores the headers entirely when no secret is configured', async () => {
+    const admin = new Pool({ connectionString: inject('databaseUrl'), max: 1 });
+    await admin.query('DELETE FROM rate_limit_hits');
+    const app = await createApp(config({ AUTH_RATE_LIMIT_PER_MINUTE: '1' }), { emailSender: new InMemoryEmailSender() });
+    await app.init();
+    const http = request(app.getHttpServer());
+    const attempt = (ip: string) => http.post('/v1/auth/login').set('X-WNX-Client-IP', ip).set('X-WNX-Proxy-Secret', SECRET).send({ email: 'nobody@example.test', password: 'whatever pw' }).then((r) => r.status);
+    expect([await attempt('203.0.113.8'), await attempt('203.0.113.9')]).toEqual([401, 429]);
+    await admin.query('DELETE FROM rate_limit_hits');
+    await app.close();
+    await admin.end();
+  });
+});

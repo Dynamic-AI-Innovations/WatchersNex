@@ -56,6 +56,15 @@ across every API instance. Only a SHA-256 hash of the scope and the address or
 key ID is stored, in one-minute windows deleted after a day. Going over a limit
 returns 429 with a problem-details body.
 
+Per-address limits need the visitor's real address. Browser traffic reaches
+the API through the web app's Vercel middleware (`apps/web/middleware.ts`), so
+the API sees Vercel's addresses. The middleware passes the visitor's address
+in `X-WNX-Client-IP` with a shared secret in `X-WNX-Proxy-Secret`
+(`WNX_PROXY_SECRET` on Vercel, `PROXY_SHARED_SECRET` on the API). The API uses
+the address only when the secret matches, and removes both headers before
+logging. Without the secret, the address comes from the trusted proxy hops
+(`TRUST_PROXY_HOPS`). To rotate, set a new value on both sides, API first.
+
 ## Public status pages
 
 `GET /v1/public/status/:slug` returns, for a published page only:

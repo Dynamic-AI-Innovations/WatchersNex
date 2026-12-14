@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { requestContextMiddleware } from './common/request-context.js';
+import { trustedClientIp } from './common/client-ip.js';
 import { INestApplication, RequestMethod } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -23,6 +24,8 @@ export async function createApp(config: AppConfig, overrides: AppOverrides = {})
   // Trust exactly the configured number of proxy hops for the client IP used in
   // rate limits and audit (Railway's edge, plus Vercel's rewrite when present).
   app.set('trust proxy', config.TRUST_PROXY_HOPS);
+  // Through the web app's Vercel middleware, the visitor's address arrives signed (TD-016).
+  app.use(trustedClientIp(config.PROXY_SHARED_SECRET));
   app.use(requestContextMiddleware);
   app.use(cookieParser());
   app.use(

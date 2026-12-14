@@ -25,6 +25,12 @@ const schema = z.object({
    */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
   /**
+   * Shared with the web app's Vercel middleware (at least 32 characters). When a
+   * request carries it in X-WNX-Proxy-Secret, X-WNX-Client-IP is taken as the
+   * visitor's address; otherwise both headers are ignored (TD-016).
+   */
+  PROXY_SHARED_SECRET: z.string().min(32).optional(),
+  /**
    * 32 random bytes, base64. Encrypts TOTP seeds and monitor secret headers
    * at rest (see common/secret-box.ts). Features needing it answer 503 until set.
    */
