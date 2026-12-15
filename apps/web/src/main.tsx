@@ -4,7 +4,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import { StrictMode, ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router';
+import { BrowserRouter, Link, Navigate, Route, Routes, useSearchParams } from 'react-router';
 import { ProblemNotice } from './components/ui';
 import { safeNext } from './lib/nav';
 import { SessionProvider, useSession } from './lib/session';
@@ -76,6 +76,8 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/forgot-password" element={<GuestOnly><ForgotPasswordPage /></GuestOnly>} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
+          {/* Reachable without an organisation, e.g. to delete the account after deleting the last one. */}
+          <Route path="/account" element={<RequireSession><main className="main main--standalone"><Link to="/" className="small">← Back</Link><AccountPage /></main></RequireSession>} />
           <Route path="/onboarding" element={<RequireSession><CreateOrganisationPage /></RequireSession>} />
           <Route path="/o/:orgId" element={<RequireSession><OrgShell /></RequireSession>}>
             <Route index element={<OverviewPage />} />

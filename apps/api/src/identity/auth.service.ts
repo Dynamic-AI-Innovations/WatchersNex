@@ -37,6 +37,7 @@ export const tokenSchema = z.object({ token: z.string().min(20).max(100) });
 export const resetSchema = z.object({ token: z.string().min(20).max(100), password: passwordSchema });
 export const profileSchema = z.object({ name: z.string().trim().min(1).max(200) }).strict();
 export const changePasswordSchema = z.object({ currentPassword: z.string().min(1).max(128), newPassword: passwordSchema });
+export const deleteAccountSchema = z.object({ password: z.string().min(1).max(128) });
 
 export interface RequestMeta {
   ip: string | null;
@@ -351,6 +352,33 @@ export class AuthService {
         .execute();
       await this.audit(tx, session.user.id, 'user.password_change', meta);
     });
+  }
+
+  /**
+   * Erases the account (see migration account-deletion): personal data,
+   * sessions, tokens and two-factor secrets go; records that must say who
+   * acted keep the row as "Deleted user". Needs the current password.
+   * Refused (409) while the user is the only owner of an organisation.
+   */
+  async deleteAccount(session: ResolvedSession, input: z.infer<typeof deleteAccountSchema>, meta: RequestMeta): Promise<void> {
+    const user = await withAppRole(this.db, (tx) =>
+      tx.selectFrom('users').select(['password_hash']).where('id', '=', session.user.id).executeTakeFirstOrThrow(),
+    );
+    if (!(await verifyPassword(user.password_hash, input.password))) {
+      throw new ProblemException(422, 'validation', 'Invalid request', 'Your password is incorrect.', [{ field: 'password', message: 'is incorrect' }]);
+    }
+    const blocking = await withAppRole(this.db, async (tx) =>
+      (await sql<{ blocking: string[] }>`SELECT wnx_delete_account(${session.user.id}::uuid, ${meta.ip}::inet) AS blocking`.execute(tx)).rows[0]!.blocking,
+    );
+    if (blocking.length > 0) {
+      throw new ProblemException(
+        409,
+        'sole-owner',
+        'You own organisations',
+        `You are the only owner of ${blocking.join(', ')}. Delete ${blocking.length === 1 ? 'it' : 'them'}, or make someone else an owner, before deleting your account.`,
+      );
+    }
+    this.logger.info({ userId: session.user.id }, 'account deleted');
   }
 
   private async recordFailedLogin(userId: string, meta: RequestMeta): Promise<boolean> {

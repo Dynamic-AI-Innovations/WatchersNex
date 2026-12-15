@@ -88,6 +88,22 @@ The worker deletes, once an hour:
 - invitations 30 days after expiry, or 90 days after acceptance
 - rate-limit counters after a day
 
+## Account deletion
+
+`DELETE /v1/me` with `{ "password": "…" }` (session only; API keys are refused;
+five attempts a minute per account), or **Your account → Delete account** in the
+app, also reachable at `/account` without an organisation.
+
+- Refused with 409 `sole-owner` while the user is the only owner of a live
+  organisation: delete it or make someone else an owner first.
+- Erased: name, email address, password, sessions, verification tokens,
+  two-factor secrets, memberships, accepted invitations, and the address in
+  invitation audit events (shown as `[deleted]`). API keys the user created
+  are revoked; open incidents are unassigned; alert rules drop the user.
+- Kept: the user row as "Deleted user" (status `deleted`, address
+  `deleted-<id>@deleted.invalid`) so incidents, audit events and other
+  records still say who acted. The email address can register again.
+
 ## Alert channels
 
 Each channel chooses which events it receives (`notifyOn`) and a minimum

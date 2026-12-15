@@ -4,7 +4,8 @@ import { RATE_LIMIT_STORE, RateLimiter, type RateLimitStore } from '../common/ra
 import { parseBody } from '../common/validation.js';
 import { ApiKeyAccess } from '../identity/api-keys.service.js';
 import { AuthGuard, CurrentSession, requestMeta } from '../identity/auth.guard.js';
-import { AuthService, changePasswordSchema, profileSchema, ResolvedSession } from '../identity/auth.service.js';
+import { AuthService, changePasswordSchema, deleteAccountSchema, profileSchema, ResolvedSession } from '../identity/auth.service.js';
+import { clearSessionCookies } from '../identity/cookies.js';
 import { AlertPoliciesService, alertPolicySchema } from '../monitoring/alert-policies.service.js';
 import { reportQuerySchema, ReportsService } from '../monitoring/reports.service.js';
 import { acceptSchema, changeRoleSchema, inviteSchema, MembersService } from './members.service.js';
@@ -153,11 +154,29 @@ export class InvitationsController {
   }
 }
 
-/** The signed-in user's own profile and password. */
+/** The signed-in user's own profile, password and account. */
 @Controller('me')
 @UseGuards(AuthGuard)
 export class AccountController {
-  constructor(private readonly auth: AuthService) {}
+  /** Per user: bounds password guessing from a stolen session. */
+  private readonly deleteLimiter: RateLimiter;
+
+  constructor(
+    private readonly auth: AuthService,
+    @Inject(RATE_LIMIT_STORE) limits: RateLimitStore,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {
+    this.deleteLimiter = new RateLimiter(limits, 'account.delete', 5);
+  }
+
+  @Delete()
+  @HttpCode(204)
+  /** Erases the account after checking the password. 409 while the user is an organisation's only owner. */
+  async deleteAccount(@CurrentSession() s: ResolvedSession, @Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
+    await this.deleteLimiter.consume(s.user.id);
+    await this.auth.deleteAccount(s, parseBody(deleteAccountSchema, body), requestMeta(req));
+    clearSessionCookies(res, this.config);
+  }
 
   @Patch()
   async updateProfile(@CurrentSession() s: ResolvedSession, @Body() body: unknown, @Req() req: Request) {

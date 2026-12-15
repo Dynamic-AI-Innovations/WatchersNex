@@ -358,6 +358,7 @@ export const api = {
   availabilityCsvUrl: (orgId: string, from: string, to: string) => `/api/v1/orgs/${orgId}/reports/availability.csv?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
   updateProfile: (name: string) => request<{ user: User }>('PATCH', '/me', { name }),
   changePassword: (currentPassword: string, newPassword: string) => request<void>('POST', '/me/password', { currentPassword, newPassword }),
+  deleteAccount: (password: string) => request<void>('DELETE', '/me', { password }),
   domains: (orgId: string) => request<{ items: Domain[] }>('GET', `/orgs/${orgId}/domains`),
   addDomain: (orgId: string, domain: string) => request<Domain>('POST', `/orgs/${orgId}/domains`, { domain }),
   verifyDomain: (orgId: string, id: string) => request<Domain>('POST', `/orgs/${orgId}/domains/${id}/verify`),

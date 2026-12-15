@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { AuthLayout, Field, ProblemNotice, useSubmit } from '../components/ui';
 import { api } from '../lib/api';
 import { useSession } from '../lib/session';
@@ -27,6 +27,7 @@ export function CreateOrganisationPage() {
         <Field label="Organisation name" autoComplete="organization" required value={name} onChange={(e) => setName(e.target.value)} error={error?.fieldError('name') ?? error?.fieldError('slug')} hint="For example, your company or team name." />
         <button className="button button--primary button--block" disabled={pending}>{pending ? 'Creating…' : 'Create organisation'}</button>
       </form>
+      <p className="small muted">Not staying? <Link to="/account">Manage or delete your account</Link></p>
     </AuthLayout>
   );
 }

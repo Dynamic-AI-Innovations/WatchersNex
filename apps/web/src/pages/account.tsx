@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { Field, Notice, ProblemNotice, useSubmit } from '../components/ui';
 import { usePolling } from '../components/status';
 import { api, ApiError } from '../lib/api';
@@ -48,6 +49,7 @@ export function AccountPage() {
       </section>
 
       <TwoFactorSettings />
+      <DeleteAccount />
     </>
   );
 }
@@ -133,6 +135,41 @@ function TwoFactorSettings() {
           <p className="muted">Protect your account with a code from your phone as well as your password. Turning it on signs you out on other devices.</p>
           <div className="actions"><button className="button button--primary" disabled={busy} onClick={() => run(async () => setSetup(await api.mfaSetup()))}>Set up two-factor sign-in</button></div>
         </>
+      )}
+    </section>
+  );
+}
+
+/** Erases the account. The API refuses (409) while the user is an organisation's only owner. */
+function DeleteAccount() {
+  const { refresh } = useSession();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const { submit, pending, error } = useSubmit(() => api.deleteAccount(password), async () => {
+    await refresh();
+    navigate('/sign-in', { replace: true });
+  });
+
+  return (
+    <section className="panel form form--wide danger-zone section">
+      <h2>Delete account</h2>
+      <p className="small">
+        Removes your name, email address, password and two-factor settings, signs you out everywhere, revokes API keys you created and
+        removes you from every organisation. Past actions stay in each organisation's history as "Deleted user". This can't be undone.
+        If you are the only owner of an organisation, delete it or make someone else an owner first.
+      </p>
+      {!open ? (
+        <div className="actions"><button className="button button--danger" onClick={() => setOpen(true)}>Delete account…</button></div>
+      ) : (
+        <form className="form" onSubmit={submit} noValidate>
+          {error && error.code !== 'validation' && <ProblemNotice error={error} />}
+          <Field label="Your password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} error={error?.fieldError('password')} />
+          <div className="actions">
+            <button className="button button--danger" disabled={pending || !password}>{pending ? 'Deleting…' : 'Delete my account'}</button>
+            <button type="button" className="button button--secondary" onClick={() => { setOpen(false); setPassword(''); }}>Cancel</button>
+          </div>
+        </form>
       )}
     </section>
   );
