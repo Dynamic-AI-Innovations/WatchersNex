@@ -74,6 +74,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # High and critical advisories block the merge (Technical Architecture, Section 8).
       - run: pnpm audit --audit-level high
+      # Licence allow-list (R-11): AGPL, SSPL, GPL or unknown licences block the merge.
+      - name: Licence check
+        run: node scripts/check-licences.mjs
       # The gitleaks CLI (MIT) scans the full history. The gitleaks-action wrapper
       # needs a paid licence for organisation-owned repositories, so we run the
       # pinned release directly and verify it against the published checksums.
