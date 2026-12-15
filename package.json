@@ -11,5 +11,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "db:migrate": "pnpm --filter @watchersnex/api db:migrate"
+  },
+  "devDependencies": {
+    "railway": "^3.23.1"
   }
 }
